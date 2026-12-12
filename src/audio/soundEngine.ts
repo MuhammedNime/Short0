@@ -120,6 +120,10 @@ interface ScheduledVoiceItem {
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private ctxCaches = new WeakMap<BaseAudioContext, Map<string, AudioBuffer>>();
+  private inFlightDecodes = new WeakMap<
+    BaseAudioContext,
+    Map<string, Promise<AudioBuffer | null>>
+  >();
   private bgNodes = new WeakMap<BaseAudioContext, { gain: GainNode; baseVolume: number }>();
   private ambientNodes = new WeakMap<
     BaseAudioContext,
@@ -137,6 +141,9 @@ class SoundEngine {
   private activeAmbientGain: GainNode | null = null;
   private voiceAnalyser: AnalyserNode | null = null;
   private voiceAnalyserBuf: Uint8Array<ArrayBuffer> | null = null;
+  private previewPlaybackEpoch = 0;
+  private bgMusicSeq = 0;
+  private ambientSeq = 0;
 
   private getCacheForContext(ctx: BaseAudioContext): Map<string, AudioBuffer> {
     let map = this.ctxCaches.get(ctx);
@@ -145,6 +152,44 @@ class SoundEngine {
       this.ctxCaches.set(ctx, map);
     }
     return map;
+  }
+
+  private getInFlightForContext(
+    ctx: BaseAudioContext
+  ): Map<string, Promise<AudioBuffer | null>> {
+    let map = this.inFlightDecodes.get(ctx);
+    if (!map) {
+      map = new Map<string, Promise<AudioBuffer | null>>();
+      this.inFlightDecodes.set(ctx, map);
+    }
+    return map;
+  }
+
+  private releaseContextResources(ctx: BaseAudioContext): void {
+    this.ctxCaches.get(ctx)?.clear();
+    this.ctxCaches.delete(ctx);
+    this.inFlightDecodes.get(ctx)?.clear();
+    this.inFlightDecodes.delete(ctx);
+    this.bgNodes.delete(ctx);
+    this.ambientNodes.delete(ctx);
+  }
+
+  private async runWithConcurrency<T>(
+    items: T[],
+    concurrency: number,
+    worker: (item: T) => Promise<void>
+  ): Promise<void> {
+    if (items.length === 0) return;
+    const limit = Math.max(1, Math.min(concurrency, items.length));
+    let nextIdx = 0;
+    const runners = Array.from({ length: limit }, async () => {
+      while (true) {
+        const idx = nextIdx++;
+        if (idx >= items.length) return;
+        await worker(items[idx]);
+      }
+    });
+    await Promise.all(runners);
   }
 
   private trackSourceIfPreview(
@@ -248,6 +293,7 @@ class SoundEngine {
   private activeSfxGains = new Set<GainNode>();
 
   public stopAllSfxAndVoice(): void {
+    this.previewPlaybackEpoch += 1;
     this.stopActiveVoice();
     this.stopAiPresenterAudio();
     this.activeSfxSources.forEach((src) => {
@@ -394,8 +440,37 @@ class SoundEngine {
     }
   }
 
-  private getDataUrlKey(dataUrl: string): string {
-    return `${dataUrl.slice(0, 64)}:${dataUrl.length}:${dataUrl.slice(-24)}`;
+  public getDataUrlKey(dataUrl: string): string {
+    const len = dataUrl.length;
+    let hash = 0x811c9dc5;
+    const step = len <= 2048 ? 1 : Math.max(1, Math.floor(len / 512));
+    for (let i = 0; i < len; i += step) {
+      hash ^= dataUrl.charCodeAt(i);
+      hash = Math.imul(hash, 0x01000193);
+    }
+    const mid = Math.floor(len / 2);
+    return `${len}:${(hash >>> 0).toString(36)}:${dataUrl.slice(0, 48)}:${dataUrl.slice(mid, mid + 24)}:${dataUrl.slice(-24)}`;
+  }
+
+  private async dataUrlToArrayBuffer(dataUrl: string): Promise<ArrayBuffer> {
+    if (dataUrl.startsWith('data:')) {
+      const commaIdx = dataUrl.indexOf(',');
+      if (commaIdx !== -1) {
+        const meta = dataUrl.slice(5, commaIdx).toLowerCase();
+        const body = dataUrl.slice(commaIdx + 1);
+        if (meta.includes(';base64') && typeof atob === 'function') {
+          const bin = atob(body.replace(/\s+/g, ''));
+          const bytes = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) {
+            bytes[i] = bin.charCodeAt(i);
+          }
+          return bytes.buffer;
+        }
+      }
+    }
+    const response = await fetch(dataUrl);
+    const ab = await response.arrayBuffer();
+    return ab.slice(0);
   }
 
   public getContext(): AudioContext {
@@ -475,18 +550,31 @@ class SoundEngine {
     if (cache.has(cacheKey)) {
       return cache.get(cacheKey) ?? null;
     }
-    try {
-      const response = await fetch(dataUrl);
-      const arrayBuffer = await response.arrayBuffer();
-      const decoded = await ctx.decodeAudioData(arrayBuffer.slice(0));
-      cache.set(cacheKey, decoded);
-      if (Number.isFinite(decoded.duration) && decoded.duration > 0) {
-        this.decodedDurations.set(cacheKey, decoded.duration);
-      }
-      return decoded;
-    } catch {
-      return null;
+
+    const inFlight = this.getInFlightForContext(ctx);
+    const existing = inFlight.get(cacheKey);
+    if (existing) {
+      return existing;
     }
+
+    const task = (async (): Promise<AudioBuffer | null> => {
+      try {
+        const arrayBuffer = await this.dataUrlToArrayBuffer(dataUrl);
+        const decoded = await ctx.decodeAudioData(arrayBuffer);
+        cache.set(cacheKey, decoded);
+        if (Number.isFinite(decoded.duration) && decoded.duration > 0) {
+          this.decodedDurations.set(cacheKey, decoded.duration);
+        }
+        return decoded;
+      } catch {
+        return null;
+      } finally {
+        inFlight.delete(cacheKey);
+      }
+    })();
+
+    inFlight.set(cacheKey, task);
+    return task;
   }
 
   public getExactDuration(dataUrl: string | undefined, fallback: number): number {
@@ -501,6 +589,15 @@ class SoundEngine {
     targetCtx?: BaseAudioContext,
     template?: TemplateSettings
   ): Promise<void> {
+    const uniqueUrls = new Map<string, string>();
+    const enqueueUrl = (url?: string) => {
+      if (!url) return;
+      const key = this.getDataUrlKey(url);
+      if (!uniqueUrls.has(key)) {
+        uniqueUrls.set(key, url);
+      }
+    };
+
     const slots: AudioSlotId[] = [
       'questionEnter',
       'optionEnter',
@@ -513,48 +610,34 @@ class SoundEngine {
       'endCardEnter',
       'bgMusic',
     ];
-    const tasks: Promise<unknown>[] = slots.map(async (slot) => {
+    for (const slot of slots) {
       const cfg = audio[slot];
       if (cfg && cfg.sourceType === 'custom' && cfg.customDataUrl) {
-        await this.decodeDataUrl(cfg.customDataUrl, targetCtx);
+        enqueueUrl(cfg.customDataUrl);
       }
-    });
+    }
 
     if (audio.ambient?.sourceType === 'custom' && audio.ambient.customDataUrl) {
-      tasks.push(this.decodeDataUrl(audio.ambient.customDataUrl, targetCtx));
+      enqueueUrl(audio.ambient.customDataUrl);
     }
 
-    if (template?.introHookAudio?.dataUrl) {
-      tasks.push(this.decodeDataUrl(template.introHookAudio.dataUrl, targetCtx));
-    }
-    if (template?.endCardAudio?.dataUrl) {
-      tasks.push(this.decodeDataUrl(template.endCardAudio.dataUrl, targetCtx));
-    }
-    if (template?.midEngagementAudio?.dataUrl) {
-      tasks.push(this.decodeDataUrl(template.midEngagementAudio.dataUrl, targetCtx));
-    }
+    enqueueUrl(template?.introHookAudio?.dataUrl);
+    enqueueUrl(template?.endCardAudio?.dataUrl);
+    enqueueUrl(template?.midEngagementAudio?.dataUrl);
 
     for (const slide of slides) {
-      if (slide.voiceover?.question?.dataUrl) {
-        tasks.push(this.decodeDataUrl(slide.voiceover.question.dataUrl, targetCtx));
-      }
-      if (slide.voiceover?.answer?.dataUrl) {
-        tasks.push(this.decodeDataUrl(slide.voiceover.answer.dataUrl, targetCtx));
-      }
-      if (slide.voiceover?.explanation?.dataUrl) {
-        tasks.push(this.decodeDataUrl(slide.voiceover.explanation.dataUrl, targetCtx));
-      }
-      if (slide.voiceover?.engagement?.dataUrl) {
-        tasks.push(this.decodeDataUrl(slide.voiceover.engagement.dataUrl, targetCtx));
-      }
+      enqueueUrl(slide.voiceover?.question?.dataUrl);
+      enqueueUrl(slide.voiceover?.answer?.dataUrl);
+      enqueueUrl(slide.voiceover?.explanation?.dataUrl);
+      enqueueUrl(slide.voiceover?.engagement?.dataUrl);
       slide.voiceover?.options?.forEach((clip) => {
-        if (clip?.dataUrl) {
-          tasks.push(this.decodeDataUrl(clip.dataUrl, targetCtx));
-        }
+        enqueueUrl(clip?.dataUrl);
       });
     }
 
-    await Promise.all(tasks);
+    await this.runWithConcurrency(Array.from(uniqueUrls.values()), 6, async (url) => {
+      await this.decodeDataUrl(url, targetCtx);
+    });
   }
 
   public async syncProjectAudioDurations(
@@ -729,14 +812,24 @@ class SoundEngine {
   ): Promise<void> {
     if (volume <= 0.001 || !clip.dataUrl) return;
     const ctx = ctxOverride ?? this.getContext();
+    const isPreview = !ctxOverride || ctx === this.ctx;
+    const epoch = this.previewPlaybackEpoch;
     const dest = destination ?? ctx.destination;
     const cache = this.getCacheForContext(ctx);
     const cached = cache.get(this.getDataUrlKey(clip.dataUrl));
     const buffer = cached ?? (await this.decodeDataUrl(clip.dataUrl, ctx));
     if (!buffer) return;
+    if (isPreview && epoch !== this.previewPlaybackEpoch) return;
 
-    const startTime = Math.max(ctx.currentTime, when ?? ctx.currentTime);
-    const maxEnd = maxDurationSec !== undefined ? startTime + maxDurationSec : undefined;
+    const now = ctx.currentTime;
+    if (when !== undefined) {
+      const lateness = now - when;
+      if (lateness > 0.35) return;
+      if (maxDurationSec !== undefined && lateness >= maxDurationSec - 0.06) return;
+    }
+    const startTime = Math.max(now, when ?? now);
+    const anchor = when ?? startTime;
+    const maxEnd = maxDurationSec !== undefined ? anchor + maxDurationSec : undefined;
     this.scheduleBufferWithEnvelope(ctx, buffer, volume, dest, startTime, maxEnd, channel, playbackRate);
   }
 
@@ -1019,40 +1112,70 @@ class SoundEngine {
   ): Promise<void> {
     if (!config || config.volume <= 0.001) return;
     const ctx = ctxOverride ?? this.getContext();
+    const isPreview = !ctxOverride || ctx === this.ctx;
+    const epoch = this.previewPlaybackEpoch;
     const dest = destination ?? ctx.destination;
+
+    const resolveScheduleBounds = () => {
+      const now = ctx.currentTime;
+      if (when !== undefined) {
+        const lateness = now - when;
+        if (lateness > 0.35) return null;
+        if (maxDurationSec !== undefined && lateness >= maxDurationSec - 0.05) return null;
+      }
+      const startTime = Math.max(now, when ?? now);
+      const anchor = when ?? startTime;
+      const maxEnd = maxDurationSec !== undefined ? anchor + maxDurationSec : undefined;
+      const remainingMaxDur =
+        maxEnd !== undefined ? Math.max(0.05, maxEnd - startTime) : maxDurationSec;
+      return { startTime, maxEnd, remainingMaxDur };
+    };
 
     if (config.sourceType === 'custom' && config.customDataUrl) {
       const cache = this.getCacheForContext(ctx);
       const cached = cache.get(this.getDataUrlKey(config.customDataUrl));
       const buffer = cached ?? (await this.decodeDataUrl(config.customDataUrl, ctx));
+      if (isPreview && epoch !== this.previewPlaybackEpoch) return;
       if (buffer) {
-        const startTime = Math.max(ctx.currentTime, when ?? ctx.currentTime);
-        const maxEnd = maxDurationSec !== undefined ? startTime + maxDurationSec : undefined;
-        this.scheduleBufferWithEnvelope(ctx, buffer, config.volume, dest, startTime, maxEnd, 'sfx');
+        const bounds = resolveScheduleBounds();
+        if (!bounds) return;
+        this.scheduleBufferWithEnvelope(
+          ctx,
+          buffer,
+          config.volume,
+          dest,
+          bounds.startTime,
+          bounds.maxEnd,
+          'sfx'
+        );
         return;
       }
     }
 
     if (config.bgPresetId && config.bgPresetId !== 'none') {
       const bgBuf = await this.getOrBuildBuiltInBgBuffer(config.bgPresetId, ctx);
+      if (isPreview && epoch !== this.previewPlaybackEpoch) return;
       if (bgBuf) {
-        const startTime = Math.max(ctx.currentTime, when ?? ctx.currentTime);
-        const maxEnd = startTime + Math.min(4.0, maxDurationSec ?? 4.0);
-        this.scheduleBufferWithEnvelope(ctx, bgBuf, config.volume, dest, startTime, maxEnd, 'sfx');
+        const bounds = resolveScheduleBounds();
+        if (!bounds) return;
+        const maxEnd = bounds.startTime + Math.min(4.0, bounds.remainingMaxDur ?? 4.0);
+        this.scheduleBufferWithEnvelope(ctx, bgBuf, config.volume, dest, bounds.startTime, maxEnd, 'sfx');
       }
       return;
     }
 
-    const startTime = Math.max(ctx.currentTime, when ?? ctx.currentTime);
+    if (isPreview && epoch !== this.previewPlaybackEpoch) return;
+    const bounds = resolveScheduleBounds();
+    if (!bounds) return;
     this.playBuiltInSfx(
       config.builtinId,
       config.volume,
       ctx,
       dest,
-      startTime,
+      bounds.startTime,
       urgent,
       suspenseDurationSec,
-      maxDurationSec
+      bounds.remainingMaxDur
     );
   }
 
@@ -1061,8 +1184,10 @@ class SoundEngine {
     destination?: AudioNode,
     ctxOverride?: BaseAudioContext
   ): Promise<AudioBufferSourceNode | null> {
+    let mySeq = 0;
     if (!ctxOverride) {
       this.stopBgMusic();
+      mySeq = ++this.bgMusicSeq;
     }
     if (!config || config.volume <= 0.001) return null;
 
@@ -1077,6 +1202,7 @@ class SoundEngine {
     }
 
     if (!buffer) return null;
+    if (!ctxOverride && mySeq !== this.bgMusicSeq) return null;
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
@@ -1098,6 +1224,7 @@ class SoundEngine {
   }
 
   public stopBgMusic(): void {
+    this.bgMusicSeq += 1;
     if (this.ctx) {
       this.bgNodes.delete(this.ctx);
     }
@@ -1411,8 +1538,10 @@ class SoundEngine {
     destination?: AudioNode,
     ctxOverride?: BaseAudioContext
   ): Promise<AudioBufferSourceNode | null> {
+    let mySeq = 0;
     if (!ctxOverride) {
       this.stopAmbientSound();
+      mySeq = ++this.ambientSeq;
     }
     if (!config || config.volume <= 0.001) return null;
 
@@ -1427,6 +1556,7 @@ class SoundEngine {
     }
 
     if (!buffer) return null;
+    if (!ctxOverride && mySeq !== this.ambientSeq) return null;
 
     const src = ctx.createBufferSource();
     src.buffer = buffer;
@@ -1453,6 +1583,7 @@ class SoundEngine {
   }
 
   public stopAmbientSound(): void {
+    this.ambientSeq += 1;
     if (this.ctx) {
       this.ambientNodes.delete(this.ctx);
     }
@@ -2095,32 +2226,38 @@ class SoundEngine {
 
     const voiceRate = getVoiceSpeedRate(timing);
     const totalDuration = Math.max(0.5, getTotalDuration(activeSlides, timing, audio, template));
-    let offline: OfflineAudioContext;
-    try {
-      const totalSamples = Math.ceil((totalDuration + 0.15) * sampleRate);
-      offline = new OfflineAudioContext(2, totalSamples, sampleRate);
-    } catch {
-      const fallbackRate = 44100;
-      const totalSamples = Math.ceil((totalDuration + 0.15) * fallbackRate);
-      offline = new OfflineAudioContext(2, totalSamples, fallbackRate);
+    let offline: OfflineAudioContext | null = null;
+    const candidateRates = Array.from(new Set([sampleRate, 44100, 32000, 24000]));
+    for (const sr of candidateRates) {
+      try {
+        const totalSamples = Math.ceil((totalDuration + 0.15) * sr);
+        offline = new OfflineAudioContext(2, totalSamples, sr);
+        break;
+      } catch {
+        // try lower sample rate when constrained device OOMs on long 10+ min mixdown
+      }
+    }
+    if (!offline) {
+      return null;
     }
 
-    // Master Limiter prevents transient summing distortion when SFX + music coincide
-    const limiter = offline.createDynamicsCompressor();
-    limiter.threshold.setValueAtTime(-3, 0);
-    limiter.knee.setValueAtTime(6, 0);
-    limiter.ratio.setValueAtTime(8, 0);
-    limiter.attack.setValueAtTime(0.003, 0);
-    limiter.release.setValueAtTime(0.12, 0);
-    limiter.connect(offline.destination);
+    try {
+      // Master Limiter prevents transient summing distortion when SFX + music coincide
+      const limiter = offline.createDynamicsCompressor();
+      limiter.threshold.setValueAtTime(-3, 0);
+      limiter.knee.setValueAtTime(6, 0);
+      limiter.ratio.setValueAtTime(8, 0);
+      limiter.attack.setValueAtTime(0.003, 0);
+      limiter.release.setValueAtTime(0.12, 0);
+      limiter.connect(offline.destination);
 
-    // Decode all custom clips directly inside OfflineAudioContext (auto-resamples cleanly)
-    await this.preloadAllAudio(audio, activeSlides, offline, template);
-    const cache = this.getCacheForContext(offline);
-    const lookupBuf = (dataUrl?: string): AudioBuffer | null => {
-      if (!dataUrl) return null;
-      return cache.get(this.getDataUrlKey(dataUrl)) ?? null;
-    };
+      // Decode all custom clips directly inside OfflineAudioContext (auto-resamples cleanly)
+      await this.preloadAllAudio(audio, activeSlides, offline, template);
+      const cache = this.getCacheForContext(offline);
+      const lookupBuf = (dataUrl?: string): AudioBuffer | null => {
+        if (!dataUrl) return null;
+        return cache.get(this.getDataUrlKey(dataUrl)) ?? null;
+      };
 
     const schedules = computeProjectTimeline(activeSlides, timing, audio, template);
     const voiceQueue: ScheduledVoiceItem[] = [];
@@ -2815,17 +2952,27 @@ class SoundEngine {
       }
     }
 
+    const timeoutMs = Math.max(20_000, Math.min(180_000, Math.round(totalDuration * 220)));
+    let renderTimerId = 0;
     const renderTimeout = new Promise<AudioBuffer | null>((resolve) => {
-      window.setTimeout(() => resolve(null), 12_000);
+      renderTimerId = window.setTimeout(() => resolve(null), timeoutMs);
     });
-    const rendered = await Promise.race([
-      offline.startRendering().catch(() => null),
-      renderTimeout,
-    ]);
+    let rendered: AudioBuffer | null = null;
+    try {
+      rendered = await Promise.race([
+        offline.startRendering().catch(() => null),
+        renderTimeout,
+      ]);
+    } finally {
+      window.clearTimeout(renderTimerId);
+    }
     if (!rendered) {
       return null;
     }
     return { buffer: rendered, speechIntervals };
+    } finally {
+      this.releaseContextResources(offline);
+    }
   }
 
   private scheduleSlotInOffline(
@@ -2861,21 +3008,29 @@ class SoundEngine {
     targetCtx?: BaseAudioContext,
     template?: TemplateSettings
   ): Promise<void> {
-    const tasks: Promise<unknown>[] = [];
+    const uniqueUrls = new Map<string, string>();
+    const enqueueUrl = (url?: string) => {
+      if (!url) return;
+      const key = this.getDataUrlKey(url);
+      if (!uniqueUrls.has(key)) {
+        uniqueUrls.set(key, url);
+      }
+    };
     if (audio.bgMusic?.sourceType === 'custom' && audio.bgMusic.customDataUrl) {
-      tasks.push(this.decodeDataUrl(audio.bgMusic.customDataUrl, targetCtx));
+      enqueueUrl(audio.bgMusic.customDataUrl);
     }
-    if (template?.introHookAudio?.dataUrl) {
-      tasks.push(this.decodeDataUrl(template.introHookAudio.dataUrl, targetCtx));
+    if (audio.ambient?.sourceType === 'custom' && audio.ambient.customDataUrl) {
+      enqueueUrl(audio.ambient.customDataUrl);
     }
+    enqueueUrl(template?.introHookAudio?.dataUrl);
     for (const sc of scenes) {
       for (const ln of sc.lines || []) {
-        if (ln.voiceClip?.dataUrl) {
-          tasks.push(this.decodeDataUrl(ln.voiceClip.dataUrl, targetCtx));
-        }
+        enqueueUrl(ln.voiceClip?.dataUrl);
       }
     }
-    await Promise.all(tasks);
+    await this.runWithConcurrency(Array.from(uniqueUrls.values()), 6, async (url) => {
+      await this.decodeDataUrl(url, targetCtx);
+    });
   }
 
   public async syncStoryAudioDurations(
@@ -2934,28 +3089,35 @@ class SoundEngine {
       getStoryTotalDuration(scenes, project.timing, project.storySettings, project.template)
     );
 
-    let offline: OfflineAudioContext;
-    try {
-      offline = new OfflineAudioContext(2, Math.ceil((totalDuration + 0.15) * sampleRate), sampleRate);
-    } catch {
-      const fallbackRate = 44100;
-      offline = new OfflineAudioContext(2, Math.ceil((totalDuration + 0.15) * fallbackRate), fallbackRate);
+    let offline: OfflineAudioContext | null = null;
+    const candidateRates = Array.from(new Set([sampleRate, 44100, 32000, 24000]));
+    for (const sr of candidateRates) {
+      try {
+        offline = new OfflineAudioContext(2, Math.ceil((totalDuration + 0.15) * sr), sr);
+        break;
+      } catch {
+        // try lower sample rate on constrained devices
+      }
+    }
+    if (!offline) {
+      return null;
     }
 
-    const limiter = offline.createDynamicsCompressor();
-    limiter.threshold.setValueAtTime(-3, 0);
-    limiter.knee.setValueAtTime(6, 0);
-    limiter.ratio.setValueAtTime(8, 0);
-    limiter.attack.setValueAtTime(0.003, 0);
-    limiter.release.setValueAtTime(0.12, 0);
-    limiter.connect(offline.destination);
+    try {
+      const limiter = offline.createDynamicsCompressor();
+      limiter.threshold.setValueAtTime(-3, 0);
+      limiter.knee.setValueAtTime(6, 0);
+      limiter.ratio.setValueAtTime(8, 0);
+      limiter.attack.setValueAtTime(0.003, 0);
+      limiter.release.setValueAtTime(0.12, 0);
+      limiter.connect(offline.destination);
 
-    await this.preloadStoryAudio(project.audio, scenes, offline, project.template);
-    const cache = this.getCacheForContext(offline);
-    const lookupBuf = (dataUrl?: string): AudioBuffer | null => {
-      if (!dataUrl) return null;
-      return cache.get(this.getDataUrlKey(dataUrl)) ?? null;
-    };
+      await this.preloadStoryAudio(project.audio, scenes, offline, project.template);
+      const cache = this.getCacheForContext(offline);
+      const lookupBuf = (dataUrl?: string): AudioBuffer | null => {
+        if (!dataUrl) return null;
+        return cache.get(this.getDataUrlKey(dataUrl)) ?? null;
+      };
 
     const schedules = computeStoryTimeline(
       scenes,
@@ -3038,10 +3200,14 @@ class SoundEngine {
         : curr.maxEnd;
       const effectiveEnd = Math.min(curr.start + curr.buffer.duration, hardEnd);
       if (effectiveEnd > curr.start + 0.04) {
+        const rmsGain =
+          project.template.autoLevelAudio !== false
+            ? computeVoiceNormalizationGain(curr.buffer, 0.14)
+            : 1;
         this.scheduleBufferWithEnvelope(
           offline,
           curr.buffer,
-          curr.volume,
+          curr.volume * rmsGain,
           limiter,
           curr.start,
           effectiveEnd
@@ -3053,6 +3219,8 @@ class SoundEngine {
     }
 
     const bgCfg = project.audio.bgMusic;
+    let hasBg = false;
+    let bgGainNode: GainNode | null = null;
     if (bgCfg && bgCfg.volume > 0.001) {
       let bgBuf: AudioBuffer | null = null;
       if (bgCfg.sourceType === 'custom' && bgCfg.customDataUrl) {
@@ -3061,47 +3229,103 @@ class SoundEngine {
         bgBuf = await this.getOrBuildBuiltInBgBuffer(bgCfg.bgPresetId, offline);
       }
       if (bgBuf) {
+        hasBg = true;
         const bgSrc = offline.createBufferSource();
         bgSrc.buffer = bgBuf;
         bgSrc.loop = true;
 
         const bgGain = offline.createGain();
+        bgGainNode = bgGain;
         const baseVol = bgCfg.volume;
         const fadeInEnd = Math.min(0.25, totalDuration * 0.2);
-        const tailStart = Math.max(fadeInEnd + 0.08, totalDuration - 0.55);
         bgGain.gain.setValueAtTime(0.0001, 0);
         bgGain.gain.linearRampToValueAtTime(baseVol, fadeInEnd);
         bgSrc.connect(bgGain);
         bgGain.connect(limiter);
         this.bgNodes.set(offline, { gain: bgGain, baseVolume: baseVol });
 
-        if (
-          project.timing.autoDuckMusic !== false &&
-          speechIntervals.length > 0 &&
-          tailStart > fadeInEnd + 0.2
-        ) {
-          this.scheduleBgDuckIntervals(
-            offline,
-            speechIntervals,
-            fadeInEnd + 0.02,
-            project.timing.bgMusicDuckRatio ?? 0.24,
-            tailStart - 0.03
-          );
-        }
-
-        try {
-          bgGain.gain.cancelScheduledValues(tailStart);
-          bgGain.gain.setValueAtTime(baseVol, tailStart);
-          bgGain.gain.linearRampToValueAtTime(0.0001, totalDuration + 0.05);
-        } catch {
-          // ignore
-        }
         bgSrc.start(0);
         bgSrc.stop(totalDuration + 0.08);
       }
     }
 
-    const timeoutMs = Math.max(15_000, Math.min(45_000, Math.round(totalDuration * 120)));
+    const ambCfg = project.audio.ambient;
+    let hasAmbient = false;
+    let ambGainNode: GainNode | null = null;
+    if (ambCfg && ambCfg.volume > 0.001) {
+      const ambBuf =
+        ambCfg.sourceType === 'custom' && ambCfg.customDataUrl
+          ? lookupBuf(ambCfg.customDataUrl)
+          : ambCfg.id !== 'none'
+            ? this.getOrCreateAmbientBuffer(ambCfg.id, offline)
+            : null;
+      if (ambBuf) {
+        hasAmbient = true;
+        const ambSrc = offline.createBufferSource();
+        ambSrc.buffer = ambBuf;
+        ambSrc.loop = true;
+
+        const ambGain = offline.createGain();
+        ambGainNode = ambGain;
+        const baseVol = ambCfg.volume;
+        const fadeInEnd = Math.min(0.25, totalDuration * 0.22);
+        ambGain.gain.setValueAtTime(0.0001, 0);
+        ambGain.gain.linearRampToValueAtTime(baseVol, fadeInEnd);
+        ambSrc.connect(ambGain);
+        ambGain.connect(limiter);
+        this.ambientNodes.set(offline, {
+          gain: ambGain,
+          baseVolume: baseVol,
+          autoDuck: ambCfg.autoDuck !== false,
+        });
+
+        ambSrc.start(0);
+        ambSrc.stop(totalDuration + 0.08);
+      }
+    }
+
+    if (
+      (hasBg || hasAmbient) &&
+      project.timing.autoDuckMusic !== false &&
+      speechIntervals.length > 0 &&
+      totalDuration > 0.7
+    ) {
+      const fadeInEnd = Math.min(0.25, totalDuration * 0.22);
+      const tailStart = Math.max(fadeInEnd + 0.08, totalDuration - 0.55);
+      if (tailStart > fadeInEnd + 0.2) {
+        this.scheduleBgDuckIntervals(
+          offline,
+          speechIntervals,
+          fadeInEnd + 0.02,
+          project.timing.bgMusicDuckRatio ?? 0.24,
+          tailStart - 0.03
+        );
+      }
+    }
+
+    if (bgGainNode && bgCfg && bgCfg.volume > 0.001) {
+      const fadeInEnd = Math.min(0.25, totalDuration * 0.2);
+      const tailStart = Math.max(fadeInEnd + 0.08, totalDuration - 0.55);
+      try {
+        bgGainNode.gain.setValueAtTime(bgCfg.volume, tailStart);
+        bgGainNode.gain.linearRampToValueAtTime(0.0001, totalDuration + 0.05);
+      } catch {
+        // ignore
+      }
+    }
+
+    if (ambGainNode && ambCfg && ambCfg.volume > 0.001) {
+      const fadeInEnd = Math.min(0.25, totalDuration * 0.22);
+      const tailStart = Math.max(fadeInEnd + 0.08, totalDuration - 0.55);
+      try {
+        ambGainNode.gain.setValueAtTime(ambCfg.volume, tailStart);
+        ambGainNode.gain.linearRampToValueAtTime(0.0001, totalDuration + 0.05);
+      } catch {
+        // ignore
+      }
+    }
+
+    const timeoutMs = Math.max(20_000, Math.min(180_000, Math.round(totalDuration * 220)));
     let renderTimerId = 0;
     const renderTimeout = new Promise<AudioBuffer | null>((resolve) => {
       renderTimerId = window.setTimeout(() => resolve(null), timeoutMs);
@@ -3116,6 +3340,9 @@ class SoundEngine {
       window.clearTimeout(renderTimerId);
     }
     return rendered ? { buffer: rendered, speechIntervals } : null;
+    } finally {
+      this.releaseContextResources(offline);
+    }
   }
 }
 

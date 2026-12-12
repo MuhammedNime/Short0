@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { encodeAudioBufferToWavBlob } from '../audio/soundEngine';
+import { encodeAudioBufferToWavBlob, soundEngine } from '../audio/soundEngine';
 import { collectSoundEventsInInterval, renderQuizFrame } from '../canvas/quizRenderer';
 import { renderQuizThumbnailCanvas } from '../canvas/thumbnailRenderer';
 import { normalizeLoadedProject } from '../storage/projectStore';
@@ -8,6 +8,7 @@ import {
   computeSlideSchedule,
   createDefaultProject,
   getActiveExportSlides,
+  getTotalDuration,
   getVoiceSpeedRate,
   resolveSlideEngagementCta,
 } from '../types/quiz';
@@ -445,5 +446,205 @@ describe('New game modes & End Card QR + Thumbnail Studio rendering smoke tests'
         true
       );
     }).not.toThrow();
+  });
+
+  it('enforces global export locking and fallback audio planner parity across multi-slide timelines', async () => {
+    const { exportSessionManager } = await import('../canvas/exportSession');
+    const { __exporterInternals } = await import('../canvas/videoExporter');
+
+    const observedStates: boolean[] = [];
+    const unsubscribe = exportSessionManager.subscribeActiveState((active) => {
+      observedStates.push(active);
+    });
+
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const lock1 = exportSessionManager.acquireGlobalLock(ac1.signal);
+    expect(exportSessionManager.isAnySessionActive()).toBe(true);
+    expect(lock1.signal.aborted).toBe(false);
+
+    const lock2 = exportSessionManager.acquireGlobalLock(ac2.signal);
+    expect(lock1.signal.aborted).toBe(true);
+    expect(lock2.signal.aborted).toBe(false);
+
+    lock1.release();
+    expect(exportSessionManager.isAnySessionActive()).toBe(true);
+    lock2.release();
+    expect(exportSessionManager.isAnySessionActive()).toBe(false);
+    expect(observedStates).toEqual([true, false]);
+    unsubscribe();
+
+    const project = createDefaultProject();
+    const baseSlide = project.slides[0];
+    project.template = {
+      ...project.template,
+      showIntroHook: true,
+      introHookStyle: 'instantViral',
+      introHookSfx: 'impactBoom',
+      optionAppearSfx: 'softPop',
+      optionsAppearMode: 'rowByRow',
+      showEndCard: false,
+    };
+    const fakeClip = (dur: number) => ({
+      fileName: 'v.wav',
+      dataUrl: 'data:audio/wav;base64,AAAA',
+      duration: dur,
+    });
+    project.slides = [
+      { ...baseSlide, id: 'p-1' },
+      {
+        ...baseSlide,
+        id: 'p-2',
+        voiceover: {
+          options: [fakeClip(1.2), fakeClip(1.0), undefined, undefined],
+          explanation: fakeClip(1.5),
+        },
+      },
+      {
+        ...baseSlide,
+        id: 'p-3',
+        slideType: 'dialogue',
+        options: ['سطر أول', 'سطر ثانٍ', '', ''],
+        voiceover: {
+          options: [fakeClip(1.0), fakeClip(1.0), undefined, undefined],
+          explanation: fakeClip(1.3),
+        },
+      },
+    ];
+
+    const plan = __exporterInternals.buildScheduledAudioPlan(
+      project.slides,
+      project.timing,
+      project.audio,
+      project.template,
+      60
+    );
+
+    expect(plan.events.some((e) => e.event.type === 'introHook')).toBe(true);
+    expect(
+      plan.events.some((e) => e.event.type === 'optionAppearSfx' && e.event.slideIndex === 1)
+    ).toBe(true);
+
+    const slide2Opt0 = plan.events.find(
+      (e) => e.event.type === 'optionEnter' && e.event.slideIndex === 1 && e.event.optionIndex === 0
+    );
+    const slide2Opt1 = plan.events.find(
+      (e) => e.event.type === 'optionEnter' && e.event.slideIndex === 1 && e.event.optionIndex === 1
+    );
+    expect(slide2Opt0).toBeDefined();
+    expect(slide2Opt1).toBeDefined();
+    expect(slide2Opt1!.time).toBeGreaterThan(slide2Opt0!.time + 1.0);
+
+    expect(
+      plan.events.some((e) => e.event.type === 'explanationReveal' && e.event.slideIndex === 1)
+    ).toBe(true);
+    expect(
+      plan.events.some((e) => e.event.type === 'explanationReveal' && e.event.slideIndex === 2)
+    ).toBe(true);
+  });
+
+  it('produces collision-proof dataUrl keys, bounds preload concurrency for 20+ slides, and syncs voiceSpeed audio events', async () => {
+    const header = 'data:audio/wav;base64,' + 'A'.repeat(64);
+    const tail = 'Z'.repeat(32);
+    const urlA = `${header}${'B'.repeat(4096)}${tail}`;
+    const urlB = `${header}${'C'.repeat(4096)}${tail}`;
+    expect(urlA.length).toBe(urlB.length);
+    expect(soundEngine.getDataUrlKey(urlA)).not.toBe(soundEngine.getDataUrlKey(urlB));
+
+    let activeDecodes = 0;
+    let maxConcurrent = 0;
+    let totalDecodes = 0;
+    const fakeCtx = {
+      sampleRate: 48000,
+      currentTime: 0,
+      decodeAudioData: async () => {
+        activeDecodes += 1;
+        totalDecodes += 1;
+        maxConcurrent = Math.max(maxConcurrent, activeDecodes);
+        await new Promise((r) => setTimeout(r, 4));
+        activeDecodes -= 1;
+        return {
+          duration: 1.8,
+          sampleRate: 48000,
+          numberOfChannels: 1,
+          length: 86400,
+          getChannelData: () => new Float32Array(86400),
+        } as unknown as AudioBuffer;
+      },
+    } as unknown as BaseAudioContext;
+
+    const project = createDefaultProject();
+    const base = project.slides[0];
+    const makeUniqueClip = (tag: string, dur: number) => ({
+      fileName: `${tag}.wav`,
+      dataUrl: `data:audio/wav;base64,${btoa(`RIFF-${tag}-${'x'.repeat(24)}`)}`,
+      duration: dur,
+    });
+
+    project.slides = Array.from({ length: 22 }, (_, i) => ({
+      ...base,
+      id: `long-${i}`,
+      question: `سؤال طويل رقم ${i + 1}`,
+      voiceover: {
+        question: makeUniqueClip(`q-${i}`, 2.4),
+        answer: makeUniqueClip(`a-${i}`, 2.0),
+        explanation: makeUniqueClip(`e-${i}`, 2.2),
+        options: [
+          makeUniqueClip(`o0-${i}`, 1.2),
+          makeUniqueClip(`o1-${i}`, 1.2),
+          makeUniqueClip(`o2-${i}`, 1.2),
+          makeUniqueClip(`o3-${i}`, 1.2),
+        ],
+      },
+    }));
+
+    await soundEngine.preloadAllAudio(project.audio, project.slides, fakeCtx, project.template);
+    expect(totalDecodes).toBe(22 * 7);
+    expect(maxConcurrent).toBeGreaterThan(1);
+    expect(maxConcurrent).toBeLessThanOrEqual(6);
+
+    // Verify voiceSpeed scaling in live sound event collection + 500s+ long-form plan stability
+    project.timing = { ...project.timing, voiceSpeed: 1.25, thinkingDuration: 15 };
+    project.template = {
+      ...project.template,
+      showIntroHook: false,
+      showEndCard: false,
+      optionsAppearMode: 'allAtOnce',
+    };
+    const totalDur = getTotalDuration(project.slides, project.timing, project.audio, project.template);
+    expect(totalDur).toBeGreaterThan(500);
+
+    const sched0 = computeSlideSchedule(
+      project.slides[0],
+      0,
+      0,
+      project.timing,
+      project.audio,
+      project.template,
+      project.slides.length
+    );
+    const expectedExpStart = sched0.tRevealStart + 2.0 / 1.25 + 0.15;
+    const eventsBefore = collectSoundEventsInInterval(
+      expectedExpStart - 0.05,
+      expectedExpStart + 0.05,
+      project.slides,
+      project.timing,
+      project.audio,
+      project.template
+    );
+    expect(eventsBefore.some((ev) => ev.type === 'explanationVoice' && ev.slideIndex === 0)).toBe(
+      true
+    );
+
+    const { __exporterInternals } = await import('../canvas/videoExporter');
+    const longPlan = __exporterInternals.buildScheduledAudioPlan(
+      project.slides,
+      project.timing,
+      project.audio,
+      project.template,
+      totalDur
+    );
+    const expReveals = longPlan.events.filter((e) => e.event.type === 'explanationReveal');
+    expect(expReveals.length).toBe(22);
   });
 });

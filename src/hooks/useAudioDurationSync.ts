@@ -15,6 +15,19 @@ const AUDIO_SLOT_NAMES = [
   'bgMusic',
 ] as const;
 
+let sharedInspectDecodeCtx: OfflineAudioContext | null = null;
+function getSharedInspectDecodeContext(): OfflineAudioContext | undefined {
+  if (typeof OfflineAudioContext === 'undefined') return undefined;
+  if (!sharedInspectDecodeCtx) {
+    try {
+      sharedInspectDecodeCtx = new OfflineAudioContext(1, 1, 48000);
+    } catch {
+      return undefined;
+    }
+  }
+  return sharedInspectDecodeCtx;
+}
+
 export function useAudioDurationSync(
   isLoaded: boolean,
   project: QuizProject,
@@ -30,53 +43,42 @@ export function useAudioDurationSync(
     if (!isLoaded) return;
     const targetProjectId = project.id;
     const urls: string[] = [];
+    const sigKey = (url: string) => soundEngine.getDataUrlKey(url);
 
     if (project.template.introHookAudio?.dataUrl) {
-      urls.push(
-        `h:${project.template.introHookAudio.dataUrl.slice(0, 32)}:${project.template.introHookAudio.dataUrl.length}`
-      );
+      urls.push(`h:${sigKey(project.template.introHookAudio.dataUrl)}`);
     }
     if (project.template.endCardAudio?.dataUrl) {
-      urls.push(
-        `e:${project.template.endCardAudio.dataUrl.slice(0, 32)}:${project.template.endCardAudio.dataUrl.length}`
-      );
+      urls.push(`e:${sigKey(project.template.endCardAudio.dataUrl)}`);
     }
     if (project.template.midEngagementAudio?.dataUrl) {
-      urls.push(
-        `me:${project.template.midEngagementAudio.dataUrl.slice(0, 32)}:${project.template.midEngagementAudio.dataUrl.length}`
-      );
+      urls.push(`me:${sigKey(project.template.midEngagementAudio.dataUrl)}`);
     }
     AUDIO_SLOT_NAMES.forEach((slot) => {
       const cfg = project.audio[slot];
       if (cfg?.sourceType === 'custom' && cfg.customDataUrl) {
-        urls.push(`a:${slot}:${cfg.customDataUrl.slice(0, 32)}:${cfg.customDataUrl.length}`);
+        urls.push(`a:${slot}:${sigKey(cfg.customDataUrl)}`);
       }
     });
     if (project.audio.ambient?.sourceType === 'custom' && project.audio.ambient.customDataUrl) {
-      urls.push(
-        `amb:${project.audio.ambient.customDataUrl.slice(0, 32)}:${project.audio.ambient.customDataUrl.length}`
-      );
+      urls.push(`amb:${sigKey(project.audio.ambient.customDataUrl)}`);
     }
     project.slides.forEach((s, si) => {
       if (s.voiceover?.question?.dataUrl) {
-        urls.push(`q${si}:${s.voiceover.question.dataUrl.slice(0, 32)}:${s.voiceover.question.dataUrl.length}`);
+        urls.push(`q${si}:${sigKey(s.voiceover.question.dataUrl)}`);
       }
       if (s.voiceover?.answer?.dataUrl) {
-        urls.push(`an${si}:${s.voiceover.answer.dataUrl.slice(0, 32)}:${s.voiceover.answer.dataUrl.length}`);
+        urls.push(`an${si}:${sigKey(s.voiceover.answer.dataUrl)}`);
       }
       if (s.voiceover?.explanation?.dataUrl) {
-        urls.push(
-          `ex${si}:${s.voiceover.explanation.dataUrl.slice(0, 32)}:${s.voiceover.explanation.dataUrl.length}`
-        );
+        urls.push(`ex${si}:${sigKey(s.voiceover.explanation.dataUrl)}`);
       }
       if (s.voiceover?.engagement?.dataUrl) {
-        urls.push(
-          `eng${si}:${s.voiceover.engagement.dataUrl.slice(0, 32)}:${s.voiceover.engagement.dataUrl.length}`
-        );
+        urls.push(`eng${si}:${sigKey(s.voiceover.engagement.dataUrl)}`);
       }
       s.voiceover?.options?.forEach((o, oi) => {
         if (o?.dataUrl) {
-          urls.push(`o${si}_${oi}:${o.dataUrl.slice(0, 32)}:${o.dataUrl.length}`);
+          urls.push(`o${si}_${oi}:${sigKey(o.dataUrl)}`);
         }
       });
     });
@@ -91,10 +93,7 @@ export function useAudioDurationSync(
     audioSyncSigRef.current = sig;
 
     let cancelled = false;
-    const decodeCtx =
-      typeof OfflineAudioContext !== 'undefined'
-        ? new OfflineAudioContext(1, 1, 48000)
-        : undefined;
+    const decodeCtx = getSharedInspectDecodeContext();
 
     void soundEngine
       .syncProjectAudioDurations(project.slides, project.audio, project.template, decodeCtx)

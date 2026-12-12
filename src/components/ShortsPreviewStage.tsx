@@ -60,6 +60,7 @@ import {
   setClawatarDemoStateOverride,
   setClawatarLivePlaybackState,
 } from '../clawatar/quizBridge';
+import { exportSessionManager } from '../canvas/exportSession';
 import {
   dragTargetToLayerId,
   isLayerLocked,
@@ -149,6 +150,7 @@ function applyExactClipDurations(
     if (!s.voiceover) return s;
     const q = syncClip(s.voiceover.question);
     const ans = syncClip(s.voiceover.answer);
+    const exp = syncClip(s.voiceover.explanation);
     const eng = syncClip(s.voiceover.engagement);
     const opts = s.voiceover.options
       ? ([
@@ -173,6 +175,7 @@ function applyExactClipDurations(
     if (
       q !== s.voiceover.question ||
       ans !== s.voiceover.answer ||
+      exp !== s.voiceover.explanation ||
       eng !== s.voiceover.engagement ||
       optsChanged
     ) {
@@ -183,6 +186,7 @@ function applyExactClipDurations(
           ...s.voiceover,
           question: q,
           answer: ans,
+          explanation: exp,
           engagement: eng,
           options: opts,
         },
@@ -191,15 +195,18 @@ function applyExactClipDurations(
     return s;
   });
 
+  let audioChanged = false;
   const syncSlot = (cfg: AudioSlotConfig): AudioSlotConfig => {
     if (cfg.sourceType !== 'custom' || !cfg.customDataUrl) return cfg;
     const exact = soundEngine.getExactDuration(cfg.customDataUrl, cfg.duration ?? 0);
-    return exact > 0 && Math.abs(exact - (cfg.duration ?? 0)) > 0.01
-      ? { ...cfg, duration: exact }
-      : cfg;
+    if (exact > 0 && Math.abs(exact - (cfg.duration ?? 0)) > 0.01) {
+      audioChanged = true;
+      return { ...cfg, duration: exact };
+    }
+    return cfg;
   };
 
-  const nextAudio: AudioSettings = {
+  const syncedSlots = {
     questionEnter: syncSlot(audio.questionEnter ?? DEFAULT_AUDIO.questionEnter),
     optionEnter: syncSlot(audio.optionEnter ?? DEFAULT_AUDIO.optionEnter),
     countdownTick: syncSlot(audio.countdownTick ?? DEFAULT_AUDIO.countdownTick),
@@ -210,8 +217,26 @@ function applyExactClipDurations(
     explanationReveal: syncSlot(audio.explanationReveal ?? DEFAULT_AUDIO.explanationReveal),
     endCardEnter: syncSlot(audio.endCardEnter ?? DEFAULT_AUDIO.endCardEnter),
     bgMusic: syncSlot(audio.bgMusic ?? DEFAULT_AUDIO.bgMusic),
-    ambient: audio.ambient ?? DEFAULT_AUDIO.ambient,
   };
+
+  let nextAmbient = audio.ambient ?? DEFAULT_AUDIO.ambient;
+  if (nextAmbient?.sourceType === 'custom' && nextAmbient.customDataUrl) {
+    const exactAmb = soundEngine.getExactDuration(
+      nextAmbient.customDataUrl,
+      nextAmbient.duration ?? 0
+    );
+    if (exactAmb > 0 && Math.abs(exactAmb - (nextAmbient.duration ?? 0)) > 0.01) {
+      audioChanged = true;
+      nextAmbient = { ...nextAmbient, duration: exactAmb };
+    }
+  }
+
+  const nextAudio: AudioSettings = audioChanged
+    ? {
+        ...syncedSlots,
+        ambient: nextAmbient,
+      }
+    : audio;
 
   const nextIntroHookAudio = syncClip(template.introHookAudio);
   const nextEndCardAudio = syncClip(template.endCardAudio);
@@ -397,15 +422,26 @@ export const ShortsPreviewStage: React.FC<ShortsPreviewStageProps> = ({
     }
   };
 
+  const [globalExportActive, setGlobalExportActive] = useState(() =>
+    exportSessionManager.isAnySessionActive()
+  );
+
   useEffect(() => {
-    if (isExporting) {
+    setGlobalExportActive(exportSessionManager.isAnySessionActive());
+    return exportSessionManager.subscribeActiveState((active) => {
+      setGlobalExportActive(active);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (isExporting || globalExportActive) {
       setIsPlaying(false);
       setDragMode(false);
       soundEngine.stopBgMusic();
       soundEngine.stopAmbientSound();
       soundEngine.stopAllSfxAndVoice();
     }
-  }, [isExporting]);
+  }, [isExporting, globalExportActive]);
 
   useEffect(() => {
     let alive = true;
@@ -1107,8 +1143,9 @@ export const ShortsPreviewStage: React.FC<ShortsPreviewStageProps> = ({
         }
 
         if (!isMutedRef.current) {
+          const eventScanStart = useFirstMargin ? prevT : Math.max(prevT, nextT - 0.25);
           const events = collectSoundEventsInInterval(
-            prevT,
+            eventScanStart,
             nextT,
             curSlides,
             timingRef.current,

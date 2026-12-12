@@ -75,7 +75,86 @@ export interface ManagedExportSession {
 
 class ExportSessionManager {
   private activeByProject = new Map<string, ManagedExportSession>();
+  private activeGlobalLock: { lockId: string; controller: AbortController } | null = null;
+  private activeListeners = new Set<(active: boolean) => void>();
+  private lastNotifiedActive = false;
   private seq = 0;
+
+  private notifyActiveChange(): void {
+    const nowActive = this.isAnySessionActive();
+    if (nowActive === this.lastNotifiedActive) return;
+    this.lastNotifiedActive = nowActive;
+    for (const listener of this.activeListeners) {
+      try {
+        listener(nowActive);
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+
+  public isAnySessionActive(): boolean {
+    return this.activeByProject.size > 0 || this.activeGlobalLock !== null;
+  }
+
+  public subscribeActiveState(listener: (active: boolean) => void): () => void {
+    this.activeListeners.add(listener);
+    return () => {
+      this.activeListeners.delete(listener);
+    };
+  }
+
+  public acquireGlobalLock(callerSignal?: AbortSignal): {
+    signal: AbortSignal;
+    release: () => void;
+  } {
+    if (this.activeGlobalLock) {
+      try {
+        this.activeGlobalLock.controller.abort();
+      } catch {
+        // ignore
+      }
+      this.activeGlobalLock = null;
+    }
+
+    this.seq += 1;
+    const lockId = `glock_${Date.now()}_${this.seq}`;
+    const controller = new AbortController();
+
+    const onCallerAbort = () => {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+    };
+
+    if (callerSignal) {
+      if (callerSignal.aborted) {
+        onCallerAbort();
+      } else {
+        callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+      }
+    }
+
+    this.activeGlobalLock = { lockId, controller };
+    this.notifyActiveChange();
+
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      if (callerSignal) {
+        callerSignal.removeEventListener('abort', onCallerAbort);
+      }
+      if (this.activeGlobalLock?.lockId === lockId) {
+        this.activeGlobalLock = null;
+      }
+      this.notifyActiveChange();
+    };
+
+    return { signal: controller.signal, release };
+  }
 
   public hasActiveSession(projectId: string): boolean {
     return this.activeByProject.has(projectId);
@@ -141,6 +220,7 @@ class ExportSessionManager {
     );
 
     this.activeByProject.set(projectId, session);
+    this.notifyActiveChange();
     return session;
   }
 
@@ -156,6 +236,7 @@ class ExportSessionManager {
     }
     existing.cleanup();
     this.activeByProject.delete(projectId);
+    this.notifyActiveChange();
     return true;
   }
 
@@ -164,6 +245,7 @@ class ExportSessionManager {
     if (!existing || existing.sessionId !== sessionId) return;
     existing.cleanup();
     this.activeByProject.delete(projectId);
+    this.notifyActiveChange();
   }
 }
 

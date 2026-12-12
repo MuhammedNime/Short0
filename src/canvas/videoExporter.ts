@@ -65,6 +65,7 @@ import {
   unthrottledSleepMs,
   updateBackgroundTaskProgress,
 } from '../services/backgroundKeepAlive';
+import { exportSessionManager } from './exportSession';
 
 export type ExportFormatPreference = 'auto' | 'webm' | 'mp4';
 export type ExportResolutionPreference = 'auto' | '720p' | '1080p';
@@ -228,9 +229,14 @@ function buildScheduledAudioPlan(
   const schedules = computeProjectTimeline(slides, timing, audio, template);
   const voiceRate = getVoiceSpeedRate(timing);
   const introDur = getIntroHookDuration(template, timing);
-  if (introDur > 0 && slides.length > 0) {
+  const hasInstantHookSfx = Boolean(
+    template?.showIntroHook && template?.introHookStyle === 'instantViral'
+  );
+  if ((introDur > 0 || hasInstantHookSfx) && slides.length > 0) {
     const firstSlideStart = schedules[0]?.startTime ?? introDur;
-    const introBound = Math.max(0.15, firstSlideStart - 0.02);
+    const introBound = hasInstantHookSfx
+      ? Math.min(totalDuration, 1.8)
+      : Math.max(0.15, firstSlideStart - 0.02);
     events.push({
       time: 0,
       maxDuration: introBound,
@@ -316,13 +322,17 @@ function buildScheduledAudioPlan(
     }
 
     if (isNarrative) {
+      let dialCursor = opt0Time;
       if (slide?.slideType !== 'quoteCard') {
         const itemsCount = Math.max(
           0,
           Math.min(4, (slide.options || []).filter((o) => o && o.trim()).length)
         );
         for (let bIdx = 0; bIdx < itemsCount; bIdx++) {
-          const tBeat = base + (sched.tOptionStarts[bIdx] ?? bIdx * 0.75);
+          const tBeat =
+            slide?.slideType === 'dialogue'
+              ? Math.max(dialCursor, base + (sched.tOptionStarts[bIdx] ?? bIdx * 0.75))
+              : base + (sched.tOptionStarts[bIdx] ?? bIdx * 0.75);
           const nextBoundary =
             bIdx < itemsCount - 1
               ? Math.max(tBeat + 0.2, base + (sched.tOptionStarts[bIdx + 1] ?? nextSlideStart))
@@ -341,12 +351,31 @@ function buildScheduledAudioPlan(
                 start: tBeat,
                 end: tBeat + Math.min(clipDur, maxDur),
               });
+              dialCursor = Math.min(nextSlideStart - 0.02, tBeat + Math.min(clipDur, maxDur) + 0.04);
             }
-            } else if (tBeat < nextSlideStart - 0.1) {
+          } else if (tBeat < nextSlideStart - 0.1) {
             events.push({
               time: tBeat,
               maxDuration: Math.max(0.12, Math.min(0.35, nextSlideStart - tBeat - 0.02)),
               event: { type: 'narrativeBeat', slideIndex: sIdx, optionIndex: bIdx },
+            });
+          }
+        }
+      }
+      if (slide?.slideType === 'dialogue' && slide?.voiceover?.explanation?.dataUrl) {
+        const expStart = Math.max(dialCursor, tQ + 0.3);
+        const expMaxDur = Math.max(0.15, nextSlideStart - expStart - 0.02);
+        if (expStart < nextSlideStart - 0.15) {
+          events.push({
+            time: expStart,
+            maxDuration: expMaxDur,
+            event: { type: 'explanationReveal', slideIndex: sIdx },
+          });
+          const expDur = (slide.voiceover.explanation.duration > 0.05 ? slide.voiceover.explanation.duration : 1.0) / voiceRate;
+          if (expDur > 0.2) {
+            speechIntervals.push({
+              start: expStart,
+              end: expStart + Math.min(expDur, expMaxDur),
             });
           }
         }
@@ -387,7 +416,8 @@ function buildScheduledAudioPlan(
       const sameAsPrev =
         oIdx > 0 && Math.abs(sched.tOptionStarts[oIdx] - sched.tOptionStarts[oIdx - 1]) < 0.01;
       const isGroupedSameStart =
-        oIdx < optCount - 1 && Math.abs(sched.tOptionStarts[oIdx + 1] - tOpt) < 0.01;
+        oIdx < optCount - 1 &&
+        Math.abs(sched.tOptionStarts[oIdx + 1] - sched.tOptionStarts[oIdx]) < 0.01;
       const oClip = slide?.voiceover?.options?.[oIdx];
 
       if (oClip?.dataUrl) {
@@ -417,21 +447,74 @@ function buildScheduledAudioPlan(
           event: { type: 'optionEnter', slideIndex: sIdx, optionIndex: oIdx },
         });
       }
+
+      if (template.optionAppearSfx && template.optionAppearSfx !== 'none' && !sameAsPrev) {
+        events.push({
+          time: tOpt,
+          maxDuration: Math.max(0.1, Math.min(0.85, groupEndBoundary - tOpt - 0.02)),
+          event: {
+            type: 'optionAppearSfx',
+            slideIndex: sIdx,
+            optionIndex: oIdx,
+            sfxId: template.optionAppearSfx,
+            sfxVolume: template.optionAppearSfxVolume ?? 0.45,
+          },
+        });
+      }
     }
 
     const totalTicks = Math.floor(sched.thinkingDuration);
+    const doubleBeat = Boolean(template.timerUrgentDoubleBeat);
     for (let sec = 0; sec < totalTicks; sec++) {
       const tickSecond = totalTicks - sec;
       const tTick = tThink + sec;
+      const isUrgentSec = tickSecond <= urgentThreshold;
       events.push({
         time: tTick,
-        maxDuration: Math.max(0.08, Math.min(0.88, tSus - tTick - 0.02)),
+        maxDuration: Math.max(
+          0.08,
+          Math.min(doubleBeat && isUrgentSec ? 0.42 : 0.88, tSus - tTick - 0.02)
+        ),
         event: {
           type: 'countdownTick',
           slideIndex: sIdx,
           tickSecond,
-          urgent: tickSecond <= urgentThreshold,
+          urgent: isUrgentSec,
         },
+      });
+      if (doubleBeat && isUrgentSec) {
+        const tHalf = tTick + 0.5;
+        if (tHalf < tSus - 0.08) {
+          events.push({
+            time: tHalf,
+            maxDuration: Math.max(0.08, Math.min(0.42, tSus - tHalf - 0.02)),
+            event: {
+              type: 'countdownTick',
+              slideIndex: sIdx,
+              tickSecond,
+              urgent: true,
+            },
+          });
+        }
+      }
+    }
+
+    if (template.urgentTensionMode && sched.thinkingDuration >= 1.5) {
+      const hbOffsets = [2.95, 2.15, 1.45, 0.85, 0.36];
+      hbOffsets.forEach((beforeEnd, hbIdx) => {
+        const tHb = tSus - beforeEnd;
+        if (tHb >= tThink + 0.05 && tHb < tSus - 0.12) {
+          events.push({
+            time: tHb,
+            maxDuration: 0.28,
+            event: {
+              type: 'heartbeat',
+              slideIndex: sIdx,
+              sfxId: 'heartbeat',
+              sfxVolume: 0.38 + hbIdx * 0.07,
+            },
+          });
+        }
       });
     }
 
@@ -444,43 +527,77 @@ function buildScheduledAudioPlan(
       });
     }
 
+    const isCliffhangerSlide = Boolean(slide?.commentBaitCliffhanger) && !isNarrative;
+    const isFakeoutSlide =
+      Boolean(slide?.fakeoutPlotTwist) &&
+      !isCliffhangerSlide &&
+      !isNarrative &&
+      slide?.slideType !== 'clues' &&
+      slide?.slideType !== 'elimination';
+    const fakeDelay = isFakeoutSlide
+      ? Math.min(0.82, Math.max(0.42, (timing.revealHoldDuration || 3) * 0.3))
+      : 0;
+    const effectiveRevealTime = tReveal + fakeDelay;
+
+    if (isFakeoutSlide && tReveal < nextSlideStart - 0.6) {
+      events.push({
+        time: tReveal,
+        maxDuration: Math.max(0.18, fakeDelay - 0.04),
+        event: {
+          type: 'fakeoutDecoy',
+          slideIndex: sIdx,
+          sfxId: 'glitchSnap',
+          sfxVolume: 0.44,
+        },
+      });
+    }
+
     const revealUpperBound =
       sched.tEngagementStart !== undefined
         ? Math.min(nextSlideStart, base + sched.tEngagementStart)
         : nextSlideStart;
 
-    events.push({
-      time: tReveal,
-      maxDuration: Math.max(0.25, revealUpperBound - tReveal - 0.03),
-      event: { type: 'correctReveal', slideIndex: sIdx },
-    });
-    const ansVoiceScaled = (slide?.voiceover?.answer?.duration ?? 0) / voiceRate;
-    if (slide?.voiceover?.answer?.dataUrl && ansVoiceScaled > 0.2) {
-      speechIntervals.push({
-        start: tReveal,
-        end: Math.min(revealUpperBound - 0.02, tReveal + ansVoiceScaled),
+    if (!isCliffhangerSlide) {
+      events.push({
+        time: effectiveRevealTime,
+        maxDuration: Math.max(0.25, revealUpperBound - effectiveRevealTime - 0.03),
+        event: { type: 'correctReveal', slideIndex: sIdx },
       });
-    }
-    const expVoiceScaled = (slide?.voiceover?.explanation?.duration ?? 0) / voiceRate;
-    if (slide?.voiceover?.explanation?.dataUrl && expVoiceScaled > 0.2) {
-      const expStart =
-        tReveal + (slide?.voiceover?.answer?.dataUrl ? ansVoiceScaled + 0.15 : 0.45);
-      const expEnd = Math.min(revealUpperBound - 0.02, expStart + expVoiceScaled);
-      if (expEnd > expStart + 0.1) {
-        speechIntervals.push({ start: expStart, end: expEnd });
-      }
-    } else if (
-      !slide?.voiceover?.explanation?.dataUrl &&
-      slide?.explanationText?.trim() &&
-      template.showExplanationOnReveal !== false
-    ) {
-      const expSfxTime = tReveal + 0.45;
-      if (expSfxTime < revealUpperBound - 0.25) {
-        events.push({
-          time: expSfxTime,
-          maxDuration: Math.max(0.15, Math.min(0.85, revealUpperBound - expSfxTime - 0.04)),
-          event: { type: 'explanationReveal', slideIndex: sIdx },
+      const ansVoiceScaled = (slide?.voiceover?.answer?.duration ?? 0) / voiceRate;
+      if (slide?.voiceover?.answer?.dataUrl && ansVoiceScaled > 0.2) {
+        speechIntervals.push({
+          start: effectiveRevealTime,
+          end: Math.min(revealUpperBound - 0.02, effectiveRevealTime + ansVoiceScaled),
         });
+      }
+      const expVoiceScaled = (slide?.voiceover?.explanation?.duration ?? 0) / voiceRate;
+      if (slide?.voiceover?.explanation?.dataUrl && expVoiceScaled > 0.05) {
+        const expStart =
+          effectiveRevealTime + (slide?.voiceover?.answer?.dataUrl ? ansVoiceScaled + 0.15 : 0.45);
+        const expEnd = Math.min(revealUpperBound - 0.02, expStart + expVoiceScaled);
+        if (expEnd > expStart + 0.08) {
+          events.push({
+            time: expStart,
+            maxDuration: Math.max(0.15, revealUpperBound - expStart - 0.02),
+            event: { type: 'explanationReveal', slideIndex: sIdx },
+          });
+          if (expEnd > expStart + 0.2) {
+            speechIntervals.push({ start: expStart, end: expEnd });
+          }
+        }
+      } else if (
+        !slide?.voiceover?.explanation?.dataUrl &&
+        slide?.explanationText?.trim() &&
+        template.showExplanationOnReveal !== false
+      ) {
+        const expSfxTime = effectiveRevealTime + 0.45;
+        if (expSfxTime < revealUpperBound - 0.25) {
+          events.push({
+            time: expSfxTime,
+            maxDuration: Math.max(0.15, Math.min(0.85, revealUpperBound - expSfxTime - 0.04)),
+            event: { type: 'explanationReveal', slideIndex: sIdx },
+          });
+        }
       }
     }
 
@@ -1172,16 +1289,21 @@ async function encodeWithWebCodecsPlan(
     if (audioEncoder && audioEncoder.state === 'configured') {
       flushTasks.push(audioEncoder.flush());
     }
-    const flushTimeoutMs = Math.max(20_000, Math.min(45_000, Math.round(totalDuration * 150)));
-    await Promise.race([
-      Promise.all(flushTasks),
-      new Promise<never>((_, reject) => {
-        window.setTimeout(
-          () => reject(new Error('انتهت مهلة إتمام ترميز الفيديو.')),
-          flushTimeoutMs
-        );
-      }),
-    ]);
+    const flushTimeoutMs = Math.max(25_000, Math.min(180_000, Math.round(totalDuration * 250)));
+    let flushTimerId = 0;
+    try {
+      await Promise.race([
+        Promise.all(flushTasks),
+        new Promise<never>((_, reject) => {
+          flushTimerId = window.setTimeout(
+            () => reject(new Error('انتهت مهلة إتمام ترميز الفيديو.')),
+            flushTimeoutMs
+          );
+        }),
+      ]);
+    } finally {
+      window.clearTimeout(flushTimerId);
+    }
 
     if (fatalError) throw fatalError;
     if (videoChunksEmitted === 0) {
@@ -1283,6 +1405,11 @@ export async function exportQuizVideo(
     throw new Error('لا توجد شرائح مفعّلة للتصدير.');
   }
 
+  const lock = exportSessionManager.acquireGlobalLock(signal);
+  soundEngine.stopBgMusic();
+  soundEngine.stopAmbientSound();
+  soundEngine.stopAllSfxAndVoice();
+
   const bgTaskId = `video-export-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   let lastBgPct = 1;
   beginBackgroundTask(bgTaskId, 'جارٍ تصدير الفيديو...', 1);
@@ -1303,12 +1430,13 @@ export async function exportQuizVideo(
       timing,
       audio,
       emitProgress,
-      signal,
+      lock.signal,
       options
     );
     succeeded = true;
     return result;
   } finally {
+    lock.release();
     endBackgroundTask(
       bgTaskId,
       succeeded
@@ -1337,76 +1465,90 @@ export async function exportQuizAudioOnly(
     throw new Error('تم إلغاء التصدير.');
   }
 
-  let sharedAudioCtx: AudioContext | null = null;
+  const lock = exportSessionManager.acquireGlobalLock(signal);
+  const activeSignal = lock.signal;
+  soundEngine.stopBgMusic();
+  soundEngine.stopAmbientSound();
+  soundEngine.stopAllSfxAndVoice();
+
   try {
-    sharedAudioCtx = soundEngine.getContext();
-    if (sharedAudioCtx.state === 'suspended') {
-      await Promise.race([sharedAudioCtx.resume().catch(() => undefined), sleepMs(350)]);
+    let sharedAudioCtx: AudioContext | null = null;
+    try {
+      sharedAudioCtx = soundEngine.getContext();
+      if (sharedAudioCtx.state === 'suspended') {
+        await Promise.race([sharedAudioCtx.resume().catch(() => undefined), sleepMs(350)]);
+      }
+    } catch {
+      sharedAudioCtx = null;
     }
-  } catch {
-    sharedAudioCtx = null;
+
+    onProgress({
+      progress: 0.12,
+      currentTime: 0,
+      totalDuration: getTotalDuration(activeSlides, timing, audio, template) || 1,
+      statusText: 'جارٍ فحص أطوال المقاطع الصوتية...',
+    });
+
+    const syncTimeoutMs = Math.max(15_000, Math.min(120_000, activeSlides.length * 3000));
+    let syncTimerId = 0;
+    const synced = await Promise.race([
+      soundEngine.syncProjectAudioDurations(activeSlides, audio, template, sharedAudioCtx ?? undefined),
+      new Promise<{ slides: QuestionSlide[]; audio: AudioSettings; template: TemplateSettings }>((resolve) => {
+        syncTimerId = window.setTimeout(() => resolve({ slides: activeSlides, audio, template }), syncTimeoutMs);
+      }),
+    ]).finally(() => {
+      window.clearTimeout(syncTimerId);
+    });
+    if (activeSignal.aborted) {
+      throw new Error('تم إلغاء التصدير.');
+    }
+
+    const totalDuration = getTotalDuration(synced.slides, timing, synced.audio, synced.template);
+    onProgress({
+      progress: 0.45,
+      currentTime: 0,
+      totalDuration,
+      statusText: 'جارٍ دمج الموسيقى والتعليق الصوتي والمؤثرات بجودة WAV...',
+    });
+
+    const rendered = await soundEngine.renderOfflineExportMix(
+      synced.slides,
+      synced.template,
+      timing,
+      synced.audio,
+      48000
+    );
+    if (activeSignal.aborted) {
+      throw new Error('تم إلغاء التصدير.');
+    }
+    if (!rendered?.buffer) {
+      throw new Error('تعذر توليد المسار الصوتي على هذا المتصفح.');
+    }
+
+    onProgress({
+      progress: 0.9,
+      currentTime: totalDuration,
+      totalDuration,
+      statusText: 'جارٍ تحزيم ملف الصوت WAV...',
+    });
+
+    const blob = encodeAudioBufferToWavBlob(rendered.buffer);
+    onProgress({
+      progress: 1,
+      currentTime: totalDuration,
+      totalDuration,
+      statusText: 'تم تجهيز ملف الصوت بنجاح!',
+    });
+
+    return {
+      blob,
+      mimeType: 'audio/wav',
+      extension: 'wav',
+      duration: totalDuration,
+    };
+  } finally {
+    lock.release();
   }
-
-  onProgress({
-    progress: 0.12,
-    currentTime: 0,
-    totalDuration: getTotalDuration(activeSlides, timing, audio, template) || 1,
-    statusText: 'جارٍ فحص أطوال المقاطع الصوتية...',
-  });
-
-  const synced = await Promise.race([
-    soundEngine.syncProjectAudioDurations(activeSlides, audio, template, sharedAudioCtx ?? undefined),
-    new Promise<{ slides: QuestionSlide[]; audio: AudioSettings; template: TemplateSettings }>((resolve) => {
-      window.setTimeout(() => resolve({ slides: activeSlides, audio, template }), 8000);
-    }),
-  ]);
-  if (signal.aborted) {
-    throw new Error('تم إلغاء التصدير.');
-  }
-
-  const totalDuration = getTotalDuration(synced.slides, timing, synced.audio, synced.template);
-  onProgress({
-    progress: 0.45,
-    currentTime: 0,
-    totalDuration,
-    statusText: 'جارٍ دمج الموسيقى والتعليق الصوتي والمؤثرات بجودة WAV...',
-  });
-
-  const rendered = await soundEngine.renderOfflineExportMix(
-    synced.slides,
-    synced.template,
-    timing,
-    synced.audio,
-    48000
-  );
-  if (signal.aborted) {
-    throw new Error('تم إلغاء التصدير.');
-  }
-  if (!rendered?.buffer) {
-    throw new Error('تعذر توليد المسار الصوتي على هذا المتصفح.');
-  }
-
-  onProgress({
-    progress: 0.9,
-    currentTime: totalDuration,
-    totalDuration,
-    statusText: 'جارٍ تحزيم ملف الصوت WAV...',
-  });
-
-  const blob = encodeAudioBufferToWavBlob(rendered.buffer);
-  onProgress({
-    progress: 1,
-    currentTime: totalDuration,
-    totalDuration,
-    statusText: 'تم تجهيز ملف الصوت بنجاح!',
-  });
-
-  return {
-    blob,
-    mimeType: 'audio/wav',
-    extension: 'wav',
-    duration: totalDuration,
-  };
 }
 
 async function exportQuizVideoCore(
@@ -1474,14 +1616,18 @@ async function exportQuizVideoCore(
     template,
     sharedAudioCtx ?? undefined
   );
+  const syncTimeoutMs = Math.max(15_000, Math.min(120_000, slides.length * 3000));
+  let syncTimerId = 0;
   const synced = await Promise.race([
     syncTask,
     new Promise<{ slides: QuestionSlide[]; audio: AudioSettings; template: TemplateSettings }>(
       (resolve) => {
-        window.setTimeout(() => resolve({ slides, audio, template }), 8000);
+        syncTimerId = window.setTimeout(() => resolve({ slides, audio, template }), syncTimeoutMs);
       }
     ),
-  ]);
+  ]).finally(() => {
+    window.clearTimeout(syncTimerId);
+  });
   checkAborted();
 
   const sSlides = synced.slides;
@@ -1865,6 +2011,16 @@ async function runMediaRecorderFallbackPipeline(
     let ambientSource: AudioBufferSourceNode | null = null;
     let masterSource: AudioBufferSourceNode | null = null;
 
+    const useClawatar =
+      !renderFrame &&
+      Boolean(sTemplate.presenterEnabled && sTemplate.presenterStyle === 'clawatar3d');
+    if (useClawatar) {
+      setClawatarExportMode(true);
+      await stepClawatarAtGlobalTime(0, 1 / dims.fps, sSlides, sTemplate, timing, sAudio).catch(
+        () => undefined
+      );
+    }
+
     if (!renderFrame && sTemplate.aiPresenter?.enabled && sTemplate.aiPresenter?.mediaKey) {
       await prepareAiPresenterPlaybackAt(0, sSlides, sTemplate, timing, sAudio);
     }
@@ -1936,6 +2092,10 @@ async function runMediaRecorderFallbackPipeline(
         if (wakeLock) {
           void wakeLock.release().catch(() => undefined);
           wakeLock = null;
+        }
+        if (useClawatar) {
+          setClawatarExportMode(false);
+          restoreClawatarPreviewSize();
         }
         if (!renderFrame) {
           pauseAllCachedAiPresenterVideos();
@@ -2234,6 +2394,28 @@ async function runMediaRecorderFallbackPipeline(
               !!ev.urgent,
               maxDur
             );
+          } else if (ev.type === 'heartbeat') {
+            soundEngine.playBuiltInSfx(
+              'heartbeat',
+              ev.sfxVolume ?? 0.5,
+              sharedAudioCtx,
+              audioDest,
+              when,
+              true,
+              timing.suspenseDuration,
+              maxDur ?? 0.28
+            );
+          } else if (ev.type === 'fakeoutDecoy') {
+            soundEngine.playBuiltInSfx(
+              'glitchSnap',
+              ev.sfxVolume ?? 0.44,
+              sharedAudioCtx,
+              audioDest,
+              when,
+              false,
+              timing.suspenseDuration,
+              maxDur ?? 0.35
+            );
           } else if (ev.type === 'suspense') {
             void soundEngine.playSlot(
               sAudio.suspense,
@@ -2267,14 +2449,27 @@ async function runMediaRecorderFallbackPipeline(
               );
             }
           } else if (ev.type === 'explanationReveal') {
-            void soundEngine.playSlot(
-              sAudio.explanationReveal,
-              audioDest,
-              sharedAudioCtx,
-              when,
-              false,
-              maxDur
-            );
+            if (slide?.voiceover?.explanation?.dataUrl && !aiOwnsVoice) {
+              void soundEngine.playClip(
+                slide.voiceover.explanation,
+                1,
+                audioDest,
+                sharedAudioCtx,
+                when,
+                'voice',
+                maxDur,
+                voiceRate
+              );
+            } else {
+              void soundEngine.playSlot(
+                sAudio.explanationReveal,
+                audioDest,
+                sharedAudioCtx,
+                when,
+                false,
+                maxDur
+              );
+            }
           } else if (ev.type === 'engagementCta') {
             const engMeta = resolveSlideEngagementCta(slide, ev.slideIndex, sSlides.length, sTemplate);
             const hasEngVoice = Boolean(engMeta.audioClip?.dataUrl) && !aiOwnsVoice;
@@ -2381,7 +2576,7 @@ async function runMediaRecorderFallbackPipeline(
                 );
               }
             });
-            scheduleFallbackAudioLookahead(0.8);
+            scheduleFallbackAudioLookahead(1.2);
           }
         }
 
@@ -2414,8 +2609,12 @@ async function runMediaRecorderFallbackPipeline(
           }
         }, 700);
 
+        let clawatarBusy = false;
+        let lastClawatarTime = 0;
+
         const stepFrame = () => {
           if (signal.aborted || cleanedUp || settled || finishing) return;
+          if (useClawatar && clawatarBusy) return;
           window.clearTimeout(timerId);
           cancelAnimationFrame(rafId);
 
@@ -2448,66 +2647,90 @@ async function runMediaRecorderFallbackPipeline(
           maxElapsedReached = elapsed;
 
           if (attachAudio && !masterAudioBuffer) {
-            scheduleFallbackAudioLookahead(elapsed + 0.8);
+            scheduleFallbackAudioLookahead(elapsed + 1.2);
           }
 
-          if (elapsed >= nextSlotTime - 0.004 || elapsed >= totalDuration) {
-            try {
-              renderToCapture(elapsed);
-            } catch (err) {
-              finishError(
-                err instanceof Error ? err.message : 'حدث خطأ أثناء رسم مشهد الفيديو.'
-              );
+          const finalizeOrScheduleNext = () => {
+            if (elapsed >= totalDuration) {
+              finishing = true;
+              timerId = window.setTimeout(() => {
+                if (settled) return;
+                try {
+                  if (activeRecorder.state === 'recording') {
+                    try {
+                      activeRecorder.requestData?.();
+                    } catch {
+                      // ignore
+                    }
+                    activeRecorder.stop();
+                  } else if (activeRecorder.state === 'inactive') {
+                    finishSuccess();
+                  }
+                } catch {
+                  finishSuccess();
+                }
+
+                stopWatchdogId = window.setTimeout(() => {
+                  finishSuccess();
+                }, 2500);
+              }, 180);
               return;
             }
 
-            if (elapsed >= totalDuration || nowPerf - lastProgressEmitPerf >= 140) {
-              lastProgressEmitPerf = nowPerf;
-              onProgress({
-                progress: 0.04 + 0.96 * (elapsed / totalDuration),
-                currentTime: elapsed,
-                totalDuration,
-                statusText: `جارٍ تسجيل الفيديو (${Math.round((elapsed / totalDuration) * 100)}%)`,
-                stage: 'rendering',
-                engineLabel,
-                fallbackNotice: fallbackReason ?? webCodecsFailureNote,
-              });
-            }
+            const msToNext = Math.max(8, Math.min(36, (nextSlotTime - elapsed) * 1000));
+            rafId = requestAnimationFrame(stepFrame);
+            timerId = window.setTimeout(stepFrame, msToNext);
+          };
 
-            while (nextSlotTime <= elapsed + 0.004) {
-              nextSlotTime += 1 / dims.fps;
-            }
-          }
-
-          if (elapsed >= totalDuration) {
-            finishing = true;
-            timerId = window.setTimeout(() => {
-              if (settled) return;
+          if (elapsed >= nextSlotTime - 0.004 || elapsed >= totalDuration) {
+            const commitRenderedFrame = () => {
+              if (signal.aborted || cleanedUp || settled || finishing) return;
               try {
-                if (activeRecorder.state === 'recording') {
-                  try {
-                    activeRecorder.requestData?.();
-                  } catch {
-                    // ignore
-                  }
-                  activeRecorder.stop();
-                } else if (activeRecorder.state === 'inactive') {
-                  finishSuccess();
-                }
-              } catch {
-                finishSuccess();
+                renderToCapture(elapsed);
+              } catch (err) {
+                finishError(
+                  err instanceof Error ? err.message : 'حدث خطأ أثناء رسم مشهد الفيديو.'
+                );
+                return;
               }
 
-              stopWatchdogId = window.setTimeout(() => {
-                finishSuccess();
-              }, 2500);
-            }, 180);
+              if (elapsed >= totalDuration || nowPerf - lastProgressEmitPerf >= 140) {
+                lastProgressEmitPerf = nowPerf;
+                onProgress({
+                  progress: 0.04 + 0.96 * (elapsed / totalDuration),
+                  currentTime: elapsed,
+                  totalDuration,
+                  statusText: `جارٍ تسجيل الفيديو (${Math.round((elapsed / totalDuration) * 100)}%)`,
+                  stage: 'rendering',
+                  engineLabel,
+                  fallbackNotice: fallbackReason ?? webCodecsFailureNote,
+                });
+              }
+
+              while (nextSlotTime <= elapsed + 0.004) {
+                nextSlotTime += 1 / dims.fps;
+              }
+              finalizeOrScheduleNext();
+            };
+
+            if (useClawatar) {
+              clawatarBusy = true;
+              const dt = Math.max(1 / 120, Math.min(0.25, elapsed - lastClawatarTime || 1 / dims.fps));
+              lastClawatarTime = elapsed;
+              void stepClawatarAtGlobalTime(elapsed, dt, sSlides, sTemplate, timing, sAudio)
+                .catch(() => undefined)
+                .finally(() => {
+                  clawatarBusy = false;
+                  commitRenderedFrame();
+                });
+              return;
+            }
+
+            commitRenderedFrame();
             return;
           }
 
-          const msToNext = Math.max(8, Math.min(36, (nextSlotTime - elapsed) * 1000));
-          rafId = requestAnimationFrame(stepFrame);
-          timerId = window.setTimeout(stepFrame, msToNext);
+          finalizeOrScheduleNext();
         };
 
         stopWorkerTicker = createWorkerTicker(Math.round(1000 / dims.fps), stepFrame);
@@ -2649,12 +2872,16 @@ async function exportStoryVideoCore(
   }
   checkAborted();
 
+  const storySyncTimeoutMs = Math.max(15_000, Math.min(120_000, scenes.length * 3000));
+  let storySyncTimerId = 0;
   const syncedProject = await Promise.race([
     soundEngine.syncStoryAudioDurations(project, sharedAudioCtx ?? undefined),
     new Promise<QuizProject>((resolve) => {
-      window.setTimeout(() => resolve(project), 8000);
+      storySyncTimerId = window.setTimeout(() => resolve(project), storySyncTimeoutMs);
     }),
-  ]);
+  ]).finally(() => {
+    window.clearTimeout(storySyncTimerId);
+  });
   checkAborted();
 
   const sScenes = syncedProject.storyScenes ?? [];
@@ -2825,6 +3052,11 @@ export async function exportStoryVideo(
     throw new Error('لا توجد مشاهد قصة صالحة للتصدير.');
   }
 
+  const lock = exportSessionManager.acquireGlobalLock(signal);
+  soundEngine.stopBgMusic();
+  soundEngine.stopAmbientSound();
+  soundEngine.stopAllSfxAndVoice();
+
   const bgTaskId = `story-export-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   let lastBgPct = 1;
   beginBackgroundTask(bgTaskId, 'جارٍ تصدير فيديو القصة...', 1);
@@ -2839,10 +3071,11 @@ export async function exportStoryVideo(
 
   let succeeded = false;
   try {
-    const result = await exportStoryVideoCore(project, emitProgress, signal, options);
+    const result = await exportStoryVideoCore(project, emitProgress, lock.signal, options);
     succeeded = true;
     return result;
   } finally {
+    lock.release();
     endBackgroundTask(
       bgTaskId,
       succeeded

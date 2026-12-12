@@ -2703,7 +2703,7 @@ export default function App({
                 storyProject={isStoryStudio ? project : undefined}
                 activeStorySceneIndex={safeStorySceneIndex}
                 onActiveStorySceneChange={setActiveStorySceneIndex}
-                isExporting={isExportOpen}
+                isExporting={isExportOpen || isBatchExportOpen || isCompilationOpen}
                 mobileStageMode={mobileStageMode}
                 onChangeMobileStageMode={setMobileStageMode}
                 onToggleSafeGuides={() => {

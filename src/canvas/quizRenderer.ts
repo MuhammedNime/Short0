@@ -33,6 +33,7 @@ import {
   getSlidePrizeTiers,
   getSlidesContentDuration,
   getTotalDuration,
+  getVoiceSpeedRate,
   isNarrativeSlideType,
   resolveSlideEngagementCta,
 } from '../types/quiz';
@@ -157,6 +158,7 @@ export function collectSoundEventsInInterval(
 
   const schedules = computeProjectTimeline(slides, timing, audio, template);
   const introDur = getIntroHookDuration(template, timing);
+  const voiceRate = getVoiceSpeedRate(timing);
 
   const hasInstantHookSfx = Boolean(
     template?.showIntroHook && template?.introHookStyle === 'instantViral'
@@ -305,7 +307,7 @@ export function collectSoundEventsInInterval(
               maxDuration: Math.max(0.15, maxBound - scheduledStart),
             });
           }
-          const clipDur = oClip.duration > 0.05 ? oClip.duration : 1.0;
+          const clipDur = (oClip.duration > 0.05 ? oClip.duration : 1.0) / voiceRate;
           optVoiceCursor = Math.min(maxBound, scheduledStart + clipDur + 0.04);
         }
       } else if (!sameTimeAsPrev && prevTime < tOpt && currTime >= tOpt) {
@@ -427,7 +429,9 @@ export function collectSoundEventsInInterval(
     if (!isCliffhangerSlide && slide?.voiceover?.explanation?.dataUrl) {
       const expStart =
         effectiveRevealTime +
-        (slide?.voiceover?.answer?.dataUrl ? (slide.voiceover.answer.duration || 1.2) + 0.15 : 0.45);
+        (slide?.voiceover?.answer?.dataUrl
+          ? (slide.voiceover.answer.duration || 1.2) / voiceRate + 0.15
+          : 0.45);
       if (expStart < revealUpperBound - 0.08 && prevTime < expStart && currTime >= expStart) {
         events.push({
           type: 'explanationVoice',
