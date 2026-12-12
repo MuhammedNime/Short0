@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#1e170a"/>
+      <stop offset="100%" stop-color="#0c0c0c"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#f3dca0"/>
+      <stop offset="50%" stop-color="#d4a73a"/>
+      <stop offset="100%" stop-color="#9e761c"/>
+    </linearGradient>
+    <linearGradient id="emerald" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10d466"/>
+      <stop offset="100%" stop-color="#009e47"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="24" y="24" width="464" height="464" rx="92" fill="none" stroke="#d4a73a" stroke-opacity="0.24" stroke-width="5"/>
+  <!-- 9:16 Reels Frame -->
+  <rect x="148" y="84" width="216" height="344" rx="34" fill="#17130c" stroke="url(#gold)" stroke-width="14"/>
+  <!-- Play Triangle -->
+  <polygon points="212,194 212,318 318,256" fill="url(#emerald)" stroke="#0c0c0c" stroke-width="6" stroke-linejoin="round"/>
+  <!-- Gold Quiz Badge -->
+  <circle cx="322" cy="256" r="54" fill="#0c0c0c" stroke="url(#gold)" stroke-width="8"/>
+  <path d="M304 242 C304 226 340 226 340 244 C340 256 322 260 322 272" fill="none" stroke="url(#gold)" stroke-width="11" stroke-linecap="round"/>
+  <circle cx="322" cy="290" r="7" fill="url(#gold)"/>
+</svg>
