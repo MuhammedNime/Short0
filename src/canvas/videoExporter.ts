@@ -1,9 +1,9 @@
 import {
-  ArrayBufferTarget as Mp4ArrayBufferTarget,
+  StreamTarget as Mp4StreamTarget,
   Muxer as Mp4Muxer,
 } from 'mp4-muxer';
 import {
-  ArrayBufferTarget as WebmArrayBufferTarget,
+  StreamTarget as WebmStreamTarget,
   Muxer as WebmMuxer,
 } from 'webm-muxer';
 import { encodeAudioBufferToWavBlob, soundEngine } from '../audio/soundEngine';
@@ -126,6 +126,25 @@ function sleepMs(ms: number): Promise<void> {
   return unthrottledSleepMs(ms);
 }
 
+function yieldToMainFast(): Promise<void> {
+  if (typeof MessageChannel !== 'undefined') {
+    return new Promise<void>((resolve) => {
+      try {
+        const ch = new MessageChannel();
+        ch.port1.onmessage = () => {
+          ch.port1.close();
+          ch.port2.close();
+          resolve();
+        };
+        ch.port2.postMessage(null);
+      } catch {
+        void sleepMs(0).then(resolve);
+      }
+    });
+  }
+  return sleepMs(0);
+}
+
 function drawScaledPreview(
   sourceCanvas: HTMLCanvasElement,
   previewCanvas?: HTMLCanvasElement | null
@@ -157,6 +176,106 @@ function releaseCanvas(canvas: HTMLCanvasElement | null | undefined, removeFromD
   }
 }
 
+const MUXER_PAGE_BYTES = 4 * 1024 * 1024;
+
+class PagedStreamBuffer {
+  private pages: Array<Uint8Array<ArrayBuffer>> = [];
+  private totalLength = 0;
+
+  writeAt(data: Uint8Array, position: number): void {
+    if (data.byteLength === 0) return;
+    let srcOffset = 0;
+    let destPos = position;
+    while (srcOffset < data.byteLength) {
+      const pageIdx = Math.floor(destPos / MUXER_PAGE_BYTES);
+      const pageOffset = destPos % MUXER_PAGE_BYTES;
+      while (this.pages.length <= pageIdx) {
+        this.pages.push(new Uint8Array(MUXER_PAGE_BYTES));
+      }
+      const copyLen = Math.min(data.byteLength - srcOffset, MUXER_PAGE_BYTES - pageOffset);
+      this.pages[pageIdx].set(data.subarray(srcOffset, srcOffset + copyLen), pageOffset);
+      srcOffset += copyLen;
+      destPos += copyLen;
+    }
+    if (destPos > this.totalLength) {
+      this.totalLength = destPos;
+    }
+  }
+
+  toBlob(mimeType: string): Blob {
+    if (this.totalLength <= 0 || this.pages.length === 0) {
+      return new Blob([], { type: mimeType });
+    }
+    const lastPageIdx = Math.floor((this.totalLength - 1) / MUXER_PAGE_BYTES);
+    const lastPageUsed = this.totalLength - lastPageIdx * MUXER_PAGE_BYTES;
+    const parts: BlobPart[] = [];
+    for (let i = 0; i <= lastPageIdx; i++) {
+      const page = this.pages[i];
+      if (!page) {
+        parts.push(new Uint8Array(i === lastPageIdx ? lastPageUsed : MUXER_PAGE_BYTES));
+      } else if (i === lastPageIdx && lastPageUsed < MUXER_PAGE_BYTES) {
+        parts.push(page.subarray(0, lastPageUsed) as Uint8Array<ArrayBuffer>);
+      } else {
+        parts.push(page);
+      }
+    }
+    return new Blob(parts, { type: mimeType });
+  }
+
+  clear(): void {
+    this.pages.length = 0;
+    this.totalLength = 0;
+  }
+}
+
+function scheduleMasterBufferPlayback(
+  ctx: AudioContext,
+  masterAudioBuffer: AudioBuffer,
+  audioDest: MediaStreamAudioDestinationNode,
+  audioStartTime: number
+): AudioBufferSourceNode[] {
+  const startedSources: AudioBufferSourceNode[] = [];
+  const isNativeAudioBuffer =
+    typeof AudioBuffer === 'undefined' || masterAudioBuffer instanceof AudioBuffer;
+
+  if (isNativeAudioBuffer) {
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = masterAudioBuffer;
+      src.connect(audioDest);
+      src.start(audioStartTime);
+      startedSources.push(src);
+      return startedSources;
+    } catch {
+      // Fall through to chunked native buffer upload below
+    }
+  }
+
+  const sr = masterAudioBuffer.sampleRate;
+  const chCount = Math.min(2, Math.max(1, masterAudioBuffer.numberOfChannels));
+  const totalLen = masterAudioBuffer.length;
+  const sliceFrames = Math.max(sr, 60 * sr);
+
+  for (let offset = 0; offset < totalLen; offset += sliceFrames) {
+    const count = Math.min(sliceFrames, totalLen - offset);
+    try {
+      const sliceBuf = ctx.createBuffer(chCount, count, sr);
+      for (let ch = 0; ch < chCount; ch++) {
+        const srcData = masterAudioBuffer.getChannelData(ch).subarray(offset, offset + count);
+        sliceBuf.getChannelData(ch).set(srcData);
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = sliceBuf;
+      src.connect(audioDest);
+      src.start(audioStartTime + offset / sr);
+      startedSources.push(src);
+    } catch {
+      break;
+    }
+  }
+  return startedSources;
+}
+
 async function resampleAudioBuffer(
   source: AudioBuffer,
   targetSampleRate: number
@@ -167,7 +286,9 @@ async function resampleAudioBuffer(
   const channels = Math.min(2, Math.max(1, source.numberOfChannels));
   const targetLength = Math.max(1, Math.ceil((source.length / source.sampleRate) * targetSampleRate));
 
-  if (typeof OfflineAudioContext !== 'undefined') {
+  const isNativeAudioBuffer =
+    typeof AudioBuffer === 'undefined' || source instanceof AudioBuffer;
+  if (typeof OfflineAudioContext !== 'undefined' && isNativeAudioBuffer && targetLength <= 48000 * 180) {
     try {
       const offline = new OfflineAudioContext(channels, targetLength, targetSampleRate);
       const bufferSrc = offline.createBufferSource();
@@ -846,10 +967,24 @@ async function probeWebCodecsPlans(
       const avcCandidates: Array<{
         codec: string;
         hardwareAcceleration?: HardwareAcceleration;
+        latencyMode?: LatencyMode;
         label: string;
       }> =
         dims.label === '720p'
           ? [
+              {
+                codec: 'avc1.42E01F',
+                hardwareAcceleration: 'prefer-hardware',
+                latencyMode: 'realtime',
+                label: 'H.264 HW L3.1',
+              },
+              {
+                codec: 'avc1.4d002a',
+                hardwareAcceleration: 'prefer-hardware',
+                latencyMode: 'realtime',
+                label: 'H.264 HW Main',
+              },
+              { codec: 'avc1.42E01F', latencyMode: 'realtime', label: 'H.264 Constrained L3.1' },
               { codec: 'avc1.42E01F', label: 'H.264 Constrained L3.1' },
               { codec: 'avc1.4d002a', label: 'H.264 Main L4.2' },
               { codec: 'avc1.640028', label: 'H.264 High L4.0' },
@@ -857,19 +992,33 @@ async function probeWebCodecsPlans(
               {
                 codec: 'avc1.42E01F',
                 hardwareAcceleration: 'prefer-software',
+                latencyMode: 'realtime',
                 label: 'H.264 Software',
               },
             ]
           : [
+              {
+                codec: 'avc1.640028',
+                hardwareAcceleration: 'prefer-hardware',
+                latencyMode: 'realtime',
+                label: 'H.264 HW High',
+              },
+              {
+                codec: 'avc1.4d002a',
+                hardwareAcceleration: 'prefer-hardware',
+                latencyMode: 'realtime',
+                label: 'H.264 HW Main',
+              },
+              { codec: 'avc1.640028', latencyMode: 'realtime', label: 'H.264 High L4.0' },
               { codec: 'avc1.640028', label: 'H.264 High L4.0' },
               { codec: 'avc1.4d002a', label: 'H.264 Main L4.2' },
+              { codec: 'avc1.4d0028', label: 'H.264 Main L4.0' },
               { codec: 'avc1.420028', label: 'H.264 Baseline L4.0' },
-              { codec: 'avc1.42E01F', label: 'H.264 Constrained L3.1' },
-              { codec: 'avc1.42001f', label: 'H.264 Baseline L3.1' },
               {
-                codec: 'avc1.42E01F',
+                codec: 'avc1.420028',
                 hardwareAcceleration: 'prefer-software',
-                label: 'H.264 Software',
+                latencyMode: 'realtime',
+                label: 'H.264 Software L4.0',
               },
             ];
       for (const cand of avcCandidates) {
@@ -880,6 +1029,7 @@ async function probeWebCodecsPlans(
           bitrate: dims.videoBitrate,
           framerate: dims.fps,
           avc: { format: 'avc' },
+          ...(cand.latencyMode ? { latencyMode: cand.latencyMode } : {}),
           ...(cand.hardwareAcceleration
             ? { hardwareAcceleration: cand.hardwareAcceleration }
             : {}),
@@ -890,7 +1040,7 @@ async function probeWebCodecsPlans(
             const finalCfg = sup.config
               ? { ...cfg, ...sup.config, avc: { format: 'avc' as const } }
               : cfg;
-            const key = `mp4|${finalCfg.codec}|${finalCfg.hardwareAcceleration ?? 'auto'}`;
+            const key = `mp4|${finalCfg.codec}|${finalCfg.hardwareAcceleration ?? 'auto'}|${finalCfg.latencyMode ?? 'default'}`;
             if (!seenKeys.has(key)) {
               seenKeys.add(key);
               plans.push({
@@ -916,14 +1066,25 @@ async function probeWebCodecsPlans(
         codec: string;
         muxerCodec: 'V_VP8' | 'V_VP9';
         hardwareAcceleration?: HardwareAcceleration;
+        latencyMode?: LatencyMode;
         label: string;
       }> = [
+        {
+          codec: 'vp8',
+          muxerCodec: 'V_VP8',
+          hardwareAcceleration: 'prefer-hardware',
+          latencyMode: 'realtime',
+          label: 'VP8 HW',
+        },
+        { codec: 'vp8', muxerCodec: 'V_VP8', latencyMode: 'realtime', label: 'VP8' },
         { codec: 'vp8', muxerCodec: 'V_VP8', label: 'VP8' },
+        { codec: 'vp09.00.10.08', muxerCodec: 'V_VP9', latencyMode: 'realtime', label: 'VP9' },
         { codec: 'vp09.00.10.08', muxerCodec: 'V_VP9', label: 'VP9' },
         {
           codec: 'vp8',
           muxerCodec: 'V_VP8',
           hardwareAcceleration: 'prefer-software',
+          latencyMode: 'realtime',
           label: 'VP8 Software',
         },
         {
@@ -940,13 +1101,14 @@ async function probeWebCodecsPlans(
           height: dims.height,
           bitrate: dims.videoBitrate,
           framerate: dims.fps,
+          ...(wc.latencyMode ? { latencyMode: wc.latencyMode } : {}),
           ...(wc.hardwareAcceleration ? { hardwareAcceleration: wc.hardwareAcceleration } : {}),
         };
         try {
           const sup = await VideoEncoder.isConfigSupported(cfg);
           if (sup.supported) {
             const finalCfg = sup.config ? { ...cfg, ...sup.config } : cfg;
-            const key = `webm|${finalCfg.codec}|${finalCfg.hardwareAcceleration ?? 'auto'}`;
+            const key = `webm|${finalCfg.codec}|${finalCfg.hardwareAcceleration ?? 'auto'}|${finalCfg.latencyMode ?? 'default'}`;
             if (!seenKeys.has(key)) {
               seenKeys.add(key);
               plans.push({
@@ -994,41 +1156,51 @@ async function encodeWithWebCodecsPlan(
   }
 
   const engineLabel = `WebCodecs · ${plan.container.toUpperCase()} (${dims.label})`;
-  const renderCanvas = document.createElement('canvas');
-  renderCanvas.width = baseWidth;
-  renderCanvas.height = baseHeight;
-  const renderCtx = renderCanvas.getContext('2d', { alpha: false });
-  if (!renderCtx) {
-    releaseCanvas(renderCanvas);
-    throw new Error('تعذر تهيئة محرك الرسم.');
-  }
-  renderCtx.imageSmoothingEnabled = true;
-  renderCtx.imageSmoothingQuality = 'high';
-
-  const needsDownscale = dims.width !== baseWidth || dims.height !== baseHeight;
-  const outputCanvas = needsDownscale ? document.createElement('canvas') : renderCanvas;
-  if (needsDownscale) {
-    outputCanvas.width = dims.width;
-    outputCanvas.height = dims.height;
-  }
-  const outputCtx = needsDownscale ? outputCanvas.getContext('2d', { alpha: false }) : renderCtx;
+  const outputCanvas = document.createElement('canvas');
+  outputCanvas.width = dims.width;
+  outputCanvas.height = dims.height;
+  const outputCtx = outputCanvas.getContext('2d', { alpha: false });
   if (!outputCtx) {
-    if (needsDownscale) releaseCanvas(outputCanvas);
-    releaseCanvas(renderCanvas);
-    throw new Error('تعذر تهيئة طبقة التحجيم.');
+    releaseCanvas(outputCanvas);
+    throw new Error('تعذر تهيئة محرك الرسم.');
   }
   outputCtx.imageSmoothingEnabled = true;
   outputCtx.imageSmoothingQuality = 'high';
+  const needsDownscale = dims.width !== baseWidth || dims.height !== baseHeight;
+  const scaleX = dims.width / baseWidth;
+  const scaleY = dims.height / baseHeight;
 
   const audioBuffer = plan.audioBufferForPlan;
   const hasAudio = Boolean(plan.audioConfig && audioBuffer);
-  const audioChannels = audioBuffer ? Math.min(2, Math.max(1, audioBuffer.numberOfChannels)) : 2;
-  let mp4Target: Mp4ArrayBufferTarget | null =
-    plan.container === 'mp4' ? new Mp4ArrayBufferTarget() : null;
-  let webmTarget: WebmArrayBufferTarget | null =
-    plan.container === 'webm' ? new WebmArrayBufferTarget() : null;
+  const audioChannels = audioBuffer
+    ? Math.min(2, Math.max(1, plan.audioConfig?.numberOfChannels ?? audioBuffer.numberOfChannels))
+    : 2;
+  const muxerAudioSampleRate =
+    plan.audioConfig?.sampleRate ?? audioBuffer?.sampleRate ?? 48000;
+  const pagedStore = new PagedStreamBuffer();
 
-  let mp4Muxer: Mp4Muxer<Mp4ArrayBufferTarget> | null =
+  let mp4Target: Mp4StreamTarget | null =
+    plan.container === 'mp4'
+      ? new Mp4StreamTarget({
+          onData: (data: Uint8Array, position: number) => {
+            pagedStore.writeAt(data, position);
+          },
+          chunked: true,
+          chunkSize: MUXER_PAGE_BYTES,
+        })
+      : null;
+  let webmTarget: WebmStreamTarget | null =
+    plan.container === 'webm'
+      ? new WebmStreamTarget({
+          onData: (data: Uint8Array, position: number) => {
+            pagedStore.writeAt(data, position);
+          },
+          chunked: true,
+          chunkSize: MUXER_PAGE_BYTES,
+        })
+      : null;
+
+  let mp4Muxer: Mp4Muxer<Mp4StreamTarget> | null =
     plan.container === 'mp4' && mp4Target
       ? new Mp4Muxer({
           target: mp4Target,
@@ -1043,16 +1215,16 @@ async function encodeWithWebCodecsPlan(
                 audio: {
                   codec: 'aac',
                   numberOfChannels: audioChannels,
-                  sampleRate: audioBuffer.sampleRate,
+                  sampleRate: muxerAudioSampleRate,
                 },
               }
             : {}),
-          fastStart: 'in-memory',
+          fastStart: false,
           firstTimestampBehavior: 'offset',
         })
       : null;
 
-  let webmMuxer: WebmMuxer<WebmArrayBufferTarget> | null =
+  let webmMuxer: WebmMuxer<WebmStreamTarget> | null =
     plan.container === 'webm' && webmTarget
       ? new WebmMuxer({
           target: webmTarget,
@@ -1067,7 +1239,7 @@ async function encodeWithWebCodecsPlan(
                 audio: {
                   codec: plan.webmAudioCodec ?? 'A_OPUS',
                   numberOfChannels: audioChannels,
-                  sampleRate: audioBuffer.sampleRate,
+                  sampleRate: muxerAudioSampleRate,
                 },
               }
             : {}),
@@ -1135,42 +1307,49 @@ async function encodeWithWebCodecsPlan(
       audioEncoder.configure(plan.audioConfig);
     }
 
-    // 1. Encode offline mixed PCM audio track deterministically
-    if (audioEncoder && audioBuffer) {
-      const sr = audioBuffer.sampleRate;
-      const maxAudioFrames = Math.min(
-        audioBuffer.length,
-        Math.max(1, Math.round(totalDuration * sr))
-      );
-      const chunkFrames = 4096;
+    // Interleaved deterministic audio feeder so WebM/MP4 muxers stay memory-flat on 10-30 min videos
+    const audioSr = audioBuffer ? audioBuffer.sampleRate : 48000;
+    const maxAudioFrames = audioBuffer
+      ? Math.min(audioBuffer.length, Math.max(1, Math.round(totalDuration * audioSr)))
+      : 0;
+    const audioChunkFrames = 4096;
+    let audioFrameOffset = 0;
 
-      for (let offset = 0; offset < maxAudioFrames; offset += chunkFrames) {
+    const pumpAudioUpToTime = async (targetSec: number): Promise<void> => {
+      if (!audioEncoder || !audioBuffer || audioFrameOffset >= maxAudioFrames) return;
+      const targetSample = Math.min(maxAudioFrames, Math.ceil(targetSec * audioSr));
+      while (audioFrameOffset < targetSample) {
         if (signal.aborted) throw new Error('تم إلغاء التصدير.');
         if (fatalError) throw fatalError;
 
-        const waitStart = performance.now();
-        while (audioEncoder.encodeQueueSize > 10) {
+        let lastQueueSeen = audioEncoder.encodeQueueSize;
+        let lastDrainPerf = performance.now();
+        while (audioEncoder.encodeQueueSize > 12) {
           if (signal.aborted) throw new Error('تم إلغاء التصدير.');
           if (fatalError) throw fatalError;
-          if (performance.now() - waitStart > 10_000) {
+          const qSize = audioEncoder.encodeQueueSize;
+          if (qSize < lastQueueSeen) {
+            lastQueueSeen = qSize;
+            lastDrainPerf = performance.now();
+          } else if (performance.now() - lastDrainPerf > 25_000) {
             throw new Error('توقف مشفر الصوت عن الاستجابة.');
           }
-          await sleepMs(6);
+          await sleepMs(4);
         }
 
-        const count = Math.min(chunkFrames, maxAudioFrames - offset);
+        const count = Math.min(audioChunkFrames, maxAudioFrames - audioFrameOffset);
         const planar = new Float32Array(count * audioChannels);
         for (let ch = 0; ch < audioChannels; ch++) {
           const chData = audioBuffer.getChannelData(ch);
-          planar.set(chData.subarray(offset, offset + count), ch * count);
+          planar.set(chData.subarray(audioFrameOffset, audioFrameOffset + count), ch * count);
         }
 
         const audioData = new AudioData({
           format: 'f32-planar',
-          sampleRate: sr,
+          sampleRate: audioSr,
           numberOfChannels: audioChannels,
           numberOfFrames: count,
-          timestamp: Math.round((offset / sr) * 1_000_000),
+          timestamp: Math.round((audioFrameOffset / audioSr) * 1_000_000),
           data: planar,
         });
         try {
@@ -1180,13 +1359,15 @@ async function encodeWithWebCodecsPlan(
         } finally {
           audioData.close();
         }
+        audioFrameOffset += count;
       }
-    }
+    };
 
-    // 2. Encode deterministic 30fps video frames faster than real-time
+    // 2. Encode deterministic video frames interleaved with audio chunks
     const totalFrames = Math.max(1, Math.ceil(totalDuration * dims.fps));
     const frameDurationUs = Math.round(1_000_000 / dims.fps);
     let lastProgressPerf = 0;
+    let lastPreviewPerf = 0;
     let lastYieldPerf = performance.now();
 
     const useClawatar =
@@ -1198,33 +1379,51 @@ async function encodeWithWebCodecsPlan(
         if (signal.aborted) throw new Error('تم إلغاء التصدير.');
         if (fatalError) throw fatalError;
 
-        const waitStart = performance.now();
+        let lastQueueSeen = videoEncoder.encodeQueueSize;
+        let lastDrainPerf = performance.now();
         while (videoEncoder.encodeQueueSize > 5) {
           if (signal.aborted) throw new Error('تم إلغاء التصدير.');
           if (fatalError) throw fatalError;
-          if (performance.now() - waitStart > 10_000) {
+          const qSize = videoEncoder.encodeQueueSize;
+          if (qSize < lastQueueSeen) {
+            lastQueueSeen = qSize;
+            lastDrainPerf = performance.now();
+          } else if (performance.now() - lastDrainPerf > 25_000) {
             throw new Error('توقف مشفر الفيديو عن الاستجابة.');
           }
-          await sleepMs(10);
+          await sleepMs(4);
         }
 
         const frameTime = Math.min(totalDuration, frameIdx / dims.fps);
-        if (renderFrameOverride) {
-          renderFrameOverride(renderCtx, frameTime);
-        } else {
-          if (sTemplate.aiPresenter?.enabled && sTemplate.aiPresenter?.mediaKey) {
-            await seekAiPresenterVideoForExportFrame(frameTime, sSlides, sTemplate, timing, sAudio);
-          }
-          if (useClawatar) {
-            await stepClawatarAtGlobalTime(frameTime, 1 / dims.fps, sSlides, sTemplate, timing, sAudio);
-          }
-          renderQuizFrame(renderCtx, frameTime, sSlides, sTemplate, timing, sAudio, false);
+        if (audioEncoder && audioBuffer) {
+          await pumpAudioUpToTime(frameTime + 0.4);
         }
 
         if (needsDownscale) {
-          outputCtx.drawImage(renderCanvas, 0, 0, dims.width, dims.height);
+          outputCtx.save();
+          outputCtx.scale(scaleX, scaleY);
         }
-        if (frameIdx % 2 === 0 || frameIdx === totalFrames - 1) {
+        try {
+          if (renderFrameOverride) {
+            renderFrameOverride(outputCtx, frameTime);
+          } else {
+            if (sTemplate.aiPresenter?.enabled && sTemplate.aiPresenter?.mediaKey) {
+              await seekAiPresenterVideoForExportFrame(frameTime, sSlides, sTemplate, timing, sAudio);
+            }
+            if (useClawatar) {
+              await stepClawatarAtGlobalTime(frameTime, 1 / dims.fps, sSlides, sTemplate, timing, sAudio);
+            }
+            renderQuizFrame(outputCtx, frameTime, sSlides, sTemplate, timing, sAudio, false);
+          }
+        } finally {
+          if (needsDownscale) {
+            outputCtx.restore();
+          }
+        }
+
+        const nowBeforePreview = performance.now();
+        if (frameIdx === 0 || frameIdx === totalFrames - 1 || nowBeforePreview - lastPreviewPerf >= 200) {
+          lastPreviewPerf = nowBeforePreview;
           drawScaledPreview(outputCanvas, getPreviewCanvas?.());
         }
 
@@ -1246,7 +1445,7 @@ async function encodeWithWebCodecsPlan(
         }
 
         const nowPerf = performance.now();
-        if (frameIdx === totalFrames - 1 || nowPerf - lastProgressPerf >= 110) {
+        if (frameIdx === totalFrames - 1 || nowPerf - lastProgressPerf >= 120) {
           lastProgressPerf = nowPerf;
           const pctRatio = (frameIdx + 1) / totalFrames;
           onProgress({
@@ -1260,10 +1459,14 @@ async function encodeWithWebCodecsPlan(
           });
         }
 
-        if (nowPerf - lastYieldPerf >= 16) {
+        if (nowPerf - lastYieldPerf >= 36) {
           lastYieldPerf = performance.now();
-          await sleepMs(0);
+          await yieldToMainFast();
         }
+      }
+
+      if (audioEncoder && audioBuffer) {
+        await pumpAudioUpToTime(totalDuration + 1);
       }
     } finally {
       if (useClawatar) {
@@ -1289,7 +1492,7 @@ async function encodeWithWebCodecsPlan(
     if (audioEncoder && audioEncoder.state === 'configured') {
       flushTasks.push(audioEncoder.flush());
     }
-    const flushTimeoutMs = Math.max(25_000, Math.min(180_000, Math.round(totalDuration * 250)));
+    const flushTimeoutMs = Math.max(30_000, Math.min(300_000, Math.round(totalDuration * 350)));
     let flushTimerId = 0;
     try {
       await Promise.race([
@@ -1315,7 +1518,7 @@ async function encodeWithWebCodecsPlan(
 
     if (mp4Muxer && mp4Target) {
       mp4Muxer.finalize();
-      const blob = new Blob([mp4Target.buffer], { type: 'video/mp4' });
+      const blob = pagedStore.toBlob('video/mp4');
       if (blob.size < 512) {
         throw new Error('نتج عن التصدير ملف فيديو فارغ.');
       }
@@ -1339,7 +1542,7 @@ async function encodeWithWebCodecsPlan(
 
     if (webmMuxer && webmTarget) {
       webmMuxer.finalize();
-      const blob = new Blob([webmTarget.buffer], { type: 'video/webm' });
+      const blob = pagedStore.toBlob('video/webm');
       if (blob.size < 512) {
         throw new Error('نتج عن التصدير ملف فيديو فارغ.');
       }
@@ -1380,14 +1583,12 @@ async function encodeWithWebCodecsPlan(
         // ignore
       }
     }
+    pagedStore.clear();
     mp4Muxer = null;
     webmMuxer = null;
     mp4Target = null;
     webmTarget = null;
-    if (needsDownscale) {
-      releaseCanvas(outputCanvas);
-    }
-    releaseCanvas(renderCanvas);
+    releaseCanvas(outputCanvas);
   }
 }
 
@@ -1670,7 +1871,8 @@ async function exportQuizVideoCore(
     baseHeight,
     resPref,
     qualityTier,
-    capabilities
+    capabilities,
+    totalDuration
   );
   let lastErr: unknown = null;
   let webCodecsFailureNote: string | undefined;
@@ -1874,14 +2076,21 @@ async function runMediaRecorderFallbackPipeline(
   const mimeCandidates = getPreferredMediaRecorderMimeTypes(formatPref);
 
   const checkAudioClockRunning = async (ctx: AudioContext | null): Promise<boolean> => {
-    if (!ctx) return false;
-    if (ctx.state === 'suspended') {
-      await Promise.race([ctx.resume().catch(() => undefined), sleepMs(350)]);
+    if (!ctx || ctx.state === 'closed') return false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (ctx.state === 'suspended') {
+        await Promise.race([ctx.resume().catch(() => undefined), sleepMs(280)]);
+      }
+      if (ctx.state === 'running') {
+        const t0 = ctx.currentTime;
+        await sleepMs(100);
+        if (ctx.state === 'running' && ctx.currentTime > t0 + 0.004) {
+          return true;
+        }
+      }
+      await sleepMs(120);
     }
-    if (ctx.state !== 'running') return false;
-    const t0 = ctx.currentTime;
-    await sleepMs(80);
-    return ctx.state === 'running' && ctx.currentTime > t0 + 0.005;
+    return false;
   };
 
   const runRecorderAttempt = async (
@@ -1893,27 +2102,44 @@ async function runMediaRecorderFallbackPipeline(
     checkAborted();
 
     const engineLabel = `MediaRecorder · ${candidate.extension.toUpperCase()} (${dims.label})`;
-    const audioIsLive = withAudioTrack ? await checkAudioClockRunning(sharedAudioCtx) : false;
-    // Never attach a dead suspended AudioContext stream to MediaRecorder — it freezes muxing at ~1%!
-    const attachAudio = Boolean(withAudioTrack && sharedAudioCtx && audioIsLive);
+    let activeAudioCtx: AudioContext | null = sharedAudioCtx;
+    let audioIsLive = withAudioTrack ? await checkAudioClockRunning(activeAudioCtx) : false;
 
-    const renderCanvas = document.createElement('canvas');
-    renderCanvas.width = baseWidth;
-    renderCanvas.height = baseHeight;
-    const renderCtx = renderCanvas.getContext('2d', { alpha: false });
-    if (!renderCtx) {
-      releaseCanvas(renderCanvas);
-      throw new Error('تعذر تهيئة محرك الرسم على هذا المتصفح.');
+    if (withAudioTrack && !audioIsLive) {
+      // Try unlocking soundEngine's context once before rejecting loudly
+      try {
+        activeAudioCtx = await soundEngine.unlock();
+        audioIsLive = await checkAudioClockRunning(activeAudioCtx);
+      } catch {
+        audioIsLive = false;
+      }
     }
-    renderCtx.imageSmoothingEnabled = true;
-    renderCtx.imageSmoothingQuality = 'high';
+
+    if (withAudioTrack && (!activeAudioCtx || !audioIsLive)) {
+      throw new Error(
+        'تعذر تفعيل مسار الصوت في المتصفح لدمج الكلام والموسيقى. اضغط داخل الصفحة وأعد المحاولة.'
+      );
+    }
+
+    const attachAudio = Boolean(withAudioTrack && activeAudioCtx && audioIsLive);
+    if (attachAudio && !masterAudioBuffer && activeAudioCtx) {
+      if (storyProject) {
+        await soundEngine
+          .preloadStoryAudio(sAudio, storyProject.storyScenes ?? [], activeAudioCtx, sTemplate)
+          .catch(() => undefined);
+      } else {
+        await soundEngine
+          .preloadAllAudio(sAudio, sSlides, activeAudioCtx, sTemplate)
+          .catch(() => undefined);
+      }
+    }
 
     const needsDownscale = dims.width !== baseWidth || dims.height !== baseHeight;
-    const captureCanvas = needsDownscale ? document.createElement('canvas') : renderCanvas;
-    if (needsDownscale) {
-      captureCanvas.width = dims.width;
-      captureCanvas.height = dims.height;
-    }
+    const scaleX = dims.width / baseWidth;
+    const scaleY = dims.height / baseHeight;
+    const captureCanvas = document.createElement('canvas');
+    captureCanvas.width = dims.width;
+    captureCanvas.height = dims.height;
     captureCanvas.style.position = 'fixed';
     captureCanvas.style.right = '4px';
     captureCanvas.style.bottom = '4px';
@@ -1925,12 +2151,9 @@ async function runMediaRecorderFallbackPipeline(
     captureCanvas.style.visibility = 'visible';
     document.body.appendChild(captureCanvas);
 
-    const captureCtx = needsDownscale
-      ? captureCanvas.getContext('2d', { alpha: false })
-      : renderCtx;
+    const captureCtx = captureCanvas.getContext('2d', { alpha: false });
     if (!captureCtx) {
       releaseCanvas(captureCanvas, true);
-      if (needsDownscale) releaseCanvas(renderCanvas);
       throw new Error('تعذر تهيئة محرك الالتقاط.');
     }
     captureCtx.imageSmoothingEnabled = true;
@@ -1940,12 +2163,12 @@ async function runMediaRecorderFallbackPipeline(
     let keepAliveOsc: OscillatorNode | null = null;
     let keepAliveGain: GainNode | null = null;
 
-    if (attachAudio && sharedAudioCtx) {
+    if (attachAudio && activeAudioCtx) {
       try {
-        audioDest = sharedAudioCtx.createMediaStreamDestination();
-        keepAliveOsc = sharedAudioCtx.createOscillator();
-        keepAliveGain = sharedAudioCtx.createGain();
-        keepAliveGain.gain.setValueAtTime(0.00001, sharedAudioCtx.currentTime);
+        audioDest = activeAudioCtx.createMediaStreamDestination();
+        keepAliveOsc = activeAudioCtx.createOscillator();
+        keepAliveGain = activeAudioCtx.createGain();
+        keepAliveGain.gain.setValueAtTime(0.00001, activeAudioCtx.currentTime);
         keepAliveOsc.connect(keepAliveGain);
         keepAliveGain.connect(audioDest);
         keepAliveOsc.start();
@@ -1994,7 +2217,6 @@ async function runMediaRecorderFallbackPipeline(
         // ignore
       }
       releaseCanvas(captureCanvas, true);
-      if (needsDownscale) releaseCanvas(renderCanvas);
       throw err instanceof Error ? err : new Error('تعذر بدء مسجل الفيديو.');
     }
 
@@ -2009,7 +2231,7 @@ async function runMediaRecorderFallbackPipeline(
 
     let bgSource: AudioBufferSourceNode | null = null;
     let ambientSource: AudioBufferSourceNode | null = null;
-    let masterSource: AudioBufferSourceNode | null = null;
+    let masterSources: AudioBufferSourceNode[] = [];
 
     const useClawatar =
       !renderFrame &&
@@ -2060,14 +2282,16 @@ async function runMediaRecorderFallbackPipeline(
         } catch {
           // ignore
         }
-        if (masterSource) {
-          try {
-            masterSource.stop();
-            masterSource.disconnect();
-          } catch {
-            // ignore
+        if (masterSources.length > 0) {
+          for (const ms of masterSources) {
+            try {
+              ms.stop();
+              ms.disconnect();
+            } catch {
+              // ignore
+            }
           }
-          masterSource = null;
+          masterSources = [];
         }
         if (bgSource) {
           try {
@@ -2101,9 +2325,6 @@ async function runMediaRecorderFallbackPipeline(
           pauseAllCachedAiPresenterVideos();
         }
         releaseCanvas(captureCanvas, true);
-        if (needsDownscale) {
-          releaseCanvas(renderCanvas);
-        }
       };
 
       const finishSuccess = () => {
@@ -2173,19 +2394,31 @@ async function runMediaRecorderFallbackPipeline(
         finishSuccess();
       };
 
+      let lastMrPreviewPerf = 0;
       const renderToCapture = (t: number) => {
-        if (renderFrame) {
-          renderFrame(renderCtx, t);
-        } else {
-          if (sTemplate.aiPresenter?.enabled && sTemplate.aiPresenter?.mediaKey) {
-            syncAiPresenterPreviewVideo(t, t > 0, sSlides, sTemplate, timing, sAudio, true, true);
-          }
-          renderQuizFrame(renderCtx, t, sSlides, sTemplate, timing, sAudio, false);
-        }
         if (needsDownscale) {
-          captureCtx.drawImage(renderCanvas, 0, 0, dims.width, dims.height);
+          captureCtx.save();
+          captureCtx.scale(scaleX, scaleY);
         }
-        drawScaledPreview(captureCanvas, getPreviewCanvas?.());
+        try {
+          if (renderFrame) {
+            renderFrame(captureCtx, t);
+          } else {
+            if (sTemplate.aiPresenter?.enabled && sTemplate.aiPresenter?.mediaKey) {
+              syncAiPresenterPreviewVideo(t, t > 0, sSlides, sTemplate, timing, sAudio, true, true);
+            }
+            renderQuizFrame(captureCtx, t, sSlides, sTemplate, timing, sAudio, false);
+          }
+        } finally {
+          if (needsDownscale) {
+            captureCtx.restore();
+          }
+        }
+        const nowMrPerf = performance.now();
+        if (t === 0 || nowMrPerf - lastMrPreviewPerf >= 200) {
+          lastMrPreviewPerf = nowMrPerf;
+          drawScaledPreview(captureCanvas, getPreviewCanvas?.());
+        }
       };
 
       try {
@@ -2196,10 +2429,10 @@ async function runMediaRecorderFallbackPipeline(
       }
 
       let nextAudioIdx = 0;
-      let audioStartTime = sharedAudioCtx ? sharedAudioCtx.currentTime : 0;
+      let audioStartTime = activeAudioCtx ? activeAudioCtx.currentTime : 0;
 
       const scheduleFallbackAudioLookahead = (horizonTime: number) => {
-        if (!attachAudio || !sharedAudioCtx || !audioDest || masterAudioBuffer) return;
+        if (!attachAudio || !activeAudioCtx || !audioDest || masterAudioBuffer) return;
 
         if (storyProject) {
           while (
@@ -2208,7 +2441,7 @@ async function runMediaRecorderFallbackPipeline(
           ) {
             const item = storyPlan.events[nextAudioIdx];
             nextAudioIdx += 1;
-            const when = Math.max(sharedAudioCtx.currentTime, audioStartTime + item.time);
+            const when = Math.max(activeAudioCtx.currentTime, audioStartTime + item.time);
             if (item.type === 'introHook') {
               const hookSfx = storyProject.template.introHookSfx ?? 'whoosh';
               const hasHookVoice = Boolean(storyProject.template.introHookAudio?.dataUrl);
@@ -2216,7 +2449,7 @@ async function runMediaRecorderFallbackPipeline(
                 soundEngine.playBuiltInSfx(
                   hookSfx,
                   hasHookVoice ? 0.4 : 0.65,
-                  sharedAudioCtx,
+                  activeAudioCtx,
                   audioDest,
                   when,
                   false,
@@ -2229,7 +2462,7 @@ async function runMediaRecorderFallbackPipeline(
                   storyProject.template.introHookAudio,
                   1,
                   audioDest,
-                  sharedAudioCtx,
+                  activeAudioCtx,
                   when,
                   'voice',
                   item.maxDuration
@@ -2239,7 +2472,7 @@ async function runMediaRecorderFallbackPipeline(
               soundEngine.playBuiltInSfx(
                 'whoosh',
                 0.32,
-                sharedAudioCtx,
+                activeAudioCtx,
                 audioDest,
                 when,
                 false,
@@ -2254,7 +2487,7 @@ async function runMediaRecorderFallbackPipeline(
                   line.voiceClip,
                   1,
                   audioDest,
-                  sharedAudioCtx,
+                  activeAudioCtx,
                   when,
                   'voice',
                   item.maxDuration
@@ -2271,7 +2504,7 @@ async function runMediaRecorderFallbackPipeline(
         ) {
           const item = quizPlan.events[nextAudioIdx];
           nextAudioIdx += 1;
-          const when = Math.max(sharedAudioCtx.currentTime, audioStartTime + item.time);
+          const when = Math.max(activeAudioCtx.currentTime, audioStartTime + item.time);
           const ev = item.event;
           const slide = sSlides[ev.slideIndex];
           const maxDur = item.maxDuration;
@@ -2291,7 +2524,7 @@ async function runMediaRecorderFallbackPipeline(
               soundEngine.playBuiltInSfx(
                 hookSfx,
                 aiOwnsVoice ? 0.28 : hasHookVoice ? 0.42 : 0.72,
-                sharedAudioCtx,
+                activeAudioCtx,
                 audioDest,
                 when,
                 false,
@@ -2304,7 +2537,7 @@ async function runMediaRecorderFallbackPipeline(
                 sTemplate.introHookAudio,
                 1,
                 audioDest,
-                sharedAudioCtx,
+                activeAudioCtx,
                 when,
                 'voice',
                 maxDur
@@ -2314,7 +2547,7 @@ async function runMediaRecorderFallbackPipeline(
             void soundEngine.playSlot(
               sAudio.slideTransition,
               audioDest,
-              sharedAudioCtx,
+              activeAudioCtx,
               when,
               false,
               maxDur
@@ -2323,7 +2556,7 @@ async function runMediaRecorderFallbackPipeline(
             void soundEngine.playSlot(
               sAudio.narrativeBeat,
               audioDest,
-              sharedAudioCtx,
+              activeAudioCtx,
               when,
               false,
               maxDur
@@ -2334,7 +2567,7 @@ async function runMediaRecorderFallbackPipeline(
                 slide.voiceover.question,
                 1,
                 audioDest,
-                sharedAudioCtx,
+                activeAudioCtx,
                 when,
                 'voice',
                 maxDur,
@@ -2344,7 +2577,7 @@ async function runMediaRecorderFallbackPipeline(
               void soundEngine.playSlot(
                 sAudio.questionEnter,
                 audioDest,
-                sharedAudioCtx,
+                activeAudioCtx,
                 when,
                 false,
                 maxDur
@@ -2358,7 +2591,7 @@ async function runMediaRecorderFallbackPipeline(
                 optClip,
                 1,
                 audioDest,
-                sharedAudioCtx,
+                activeAudioCtx,
                 when,
                 'voice',
                 maxDur,
@@ -2368,7 +2601,7 @@ async function runMediaRecorderFallbackPipeline(
               void soundEngine.playSlot(
                 sAudio.optionEnter,
                 audioDest,
-                sharedAudioCtx,
+                activeAudioCtx,
                 when,
                 false,
                 maxDur
@@ -2378,7 +2611,7 @@ async function runMediaRecorderFallbackPipeline(
             soundEngine.playBuiltInSfx(
               ev.sfxId,
               ev.sfxVolume ?? 0.45,
-              sharedAudioCtx,
+              activeAudioCtx,
               audioDest,
               when,
               false,
@@ -2389,7 +2622,7 @@ async function runMediaRecorderFallbackPipeline(
             void soundEngine.playSlot(
               sAudio.countdownTick,
               audioDest,
-              sharedAudioCtx,
+              activeAudioCtx,
               when,
               !!ev.urgent,
               maxDur
@@ -2398,7 +2631,7 @@ async function runMediaRecorderFallbackPipeline(
             soundEngine.playBuiltInSfx(
               'heartbeat',
               ev.sfxVolume ?? 0.5,
-              sharedAudioCtx,
+              activeAudioCtx,
               audioDest,
               when,
               true,
@@ -2409,7 +2642,7 @@ async function runMediaRecorderFallbackPipeline(
             soundEngine.playBuiltInSfx(
               'glitchSnap',
               ev.sfxVolume ?? 0.44,
-              sharedAudioCtx,
+              activeAudioCtx,
               audioDest,
               when,
               false,
@@ -2420,7 +2653,7 @@ async function runMediaRecorderFallbackPipeline(
             void soundEngine.playSlot(
               sAudio.suspense,
               audioDest,
-              sharedAudioCtx,
+              activeAudioCtx,
               when,
               false,
               maxDur,
@@ -2432,7 +2665,7 @@ async function runMediaRecorderFallbackPipeline(
                 slide.voiceover.answer,
                 1,
                 audioDest,
-                sharedAudioCtx,
+                activeAudioCtx,
                 when,
                 'voice',
                 maxDur,
@@ -2442,7 +2675,7 @@ async function runMediaRecorderFallbackPipeline(
               void soundEngine.playSlot(
                 sAudio.correctReveal,
                 audioDest,
-                sharedAudioCtx,
+                activeAudioCtx,
                 when,
                 false,
                 maxDur
@@ -2454,7 +2687,7 @@ async function runMediaRecorderFallbackPipeline(
                 slide.voiceover.explanation,
                 1,
                 audioDest,
-                sharedAudioCtx,
+                activeAudioCtx,
                 when,
                 'voice',
                 maxDur,
@@ -2464,7 +2697,7 @@ async function runMediaRecorderFallbackPipeline(
               void soundEngine.playSlot(
                 sAudio.explanationReveal,
                 audioDest,
-                sharedAudioCtx,
+                activeAudioCtx,
                 when,
                 false,
                 maxDur
@@ -2476,7 +2709,7 @@ async function runMediaRecorderFallbackPipeline(
             soundEngine.playBuiltInSfx(
               'bellDing',
               hasEngVoice ? 0.28 : 0.42,
-              sharedAudioCtx,
+              activeAudioCtx,
               audioDest,
               when,
               false,
@@ -2488,7 +2721,7 @@ async function runMediaRecorderFallbackPipeline(
                 engMeta.audioClip,
                 1,
                 audioDest,
-                sharedAudioCtx,
+                activeAudioCtx,
                 when,
                 'voice',
                 maxDur,
@@ -2504,7 +2737,7 @@ async function runMediaRecorderFallbackPipeline(
               void soundEngine.playSlot(
                 endSfxCfg,
                 audioDest,
-                sharedAudioCtx,
+                activeAudioCtx,
                 when,
                 false,
                 Math.min(0.85, maxDur ?? 0.85)
@@ -2515,7 +2748,7 @@ async function runMediaRecorderFallbackPipeline(
                 sTemplate.endCardAudio,
                 1,
                 audioDest,
-                sharedAudioCtx,
+                activeAudioCtx,
                 when,
                 'voice',
                 maxDur
@@ -2535,23 +2768,20 @@ async function runMediaRecorderFallbackPipeline(
         const wallStartPerf = performance.now();
         lastChunkPerf = wallStartPerf;
         let lastRenderTickPerf = wallStartPerf;
-        audioStartTime = sharedAudioCtx ? sharedAudioCtx.currentTime + 0.025 : 0;
+        audioStartTime = activeAudioCtx ? activeAudioCtx.currentTime + 0.025 : 0;
 
-        if (attachAudio && sharedAudioCtx && audioDest) {
+        if (attachAudio && activeAudioCtx && audioDest) {
           if (masterAudioBuffer) {
-            try {
-              const src = sharedAudioCtx.createBufferSource();
-              src.buffer = masterAudioBuffer;
-              src.connect(audioDest);
-              src.start(audioStartTime);
-              masterSource = src;
-            } catch {
-              // ignore
-            }
+            masterSources = scheduleMasterBufferPlayback(
+              activeAudioCtx,
+              masterAudioBuffer,
+              audioDest,
+              audioStartTime
+            );
           } else {
             void Promise.all([
-              soundEngine.startBgMusic(sAudio.bgMusic, audioDest, sharedAudioCtx),
-              soundEngine.startAmbientSound(sAudio.ambient, audioDest, sharedAudioCtx),
+              soundEngine.startBgMusic(sAudio.bgMusic, audioDest, activeAudioCtx),
+              soundEngine.startAmbientSound(sAudio.ambient, audioDest, activeAudioCtx),
             ]).then(([bgSrc, ambSrc]) => {
               if (cleanedUp || settled) {
                 for (const s of [bgSrc, ambSrc]) {
@@ -2567,9 +2797,9 @@ async function runMediaRecorderFallbackPipeline(
               }
               bgSource = bgSrc;
               ambientSource = ambSrc;
-              if (timing.autoDuckMusic !== false && speechIntervals.length > 0) {
+              if (timing.autoDuckMusic !== false && speechIntervals.length > 0 && activeAudioCtx) {
                 soundEngine.scheduleBgDuckIntervals(
-                  sharedAudioCtx,
+                  activeAudioCtx,
                   speechIntervals,
                   audioStartTime,
                   timing.bgMusicDuckRatio ?? 0.22
@@ -2589,17 +2819,18 @@ async function runMediaRecorderFallbackPipeline(
 
         let nextSlotTime = 1 / dims.fps;
         let finishing = false;
-        let forceWallClock = !attachAudio || !sharedAudioCtx || sharedAudioCtx.state !== 'running';
-        let lastAudioSeen = sharedAudioCtx ? sharedAudioCtx.currentTime : 0;
+        let forceWallClock = !attachAudio || !activeAudioCtx || activeAudioCtx.state !== 'running';
+        let lastAudioSeen = activeAudioCtx ? activeAudioCtx.currentTime : 0;
         let lastAudioProgressPerf = wallStartPerf;
         let maxElapsedReached = 0;
+        let renderedFrameCount = 0;
 
         stallCheckIntervalId = window.setInterval(() => {
           if (settled || finishing || cleanedUp) return;
           const nowP = performance.now();
           const isHidden = typeof document !== 'undefined' && document.hidden;
-          const renderStallLimitMs = isHidden ? 45_000 : 8_000;
-          const chunkStallLimitMs = isHidden ? 45_000 : 9_000;
+          const renderStallLimitMs = isHidden ? 60_000 : 22_000;
+          const chunkStallLimitMs = isHidden ? 60_000 : 25_000;
           if (nowP - lastRenderTickPerf > renderStallLimitMs) {
             finishError('توقف تحديث الإطارات أثناء التسجيل.');
             return;
@@ -2622,13 +2853,16 @@ async function runMediaRecorderFallbackPipeline(
           lastRenderTickPerf = nowPerf;
           const wallElapsed = Math.max(0, (nowPerf - wallStartPerf) / 1000);
 
-          if (!forceWallClock && sharedAudioCtx) {
-            const curAudio = sharedAudioCtx.currentTime;
+          if (!forceWallClock && activeAudioCtx) {
+            if (activeAudioCtx.state === 'suspended') {
+              void activeAudioCtx.resume().catch(() => undefined);
+            }
+            const curAudio = activeAudioCtx.currentTime;
             if (curAudio > lastAudioSeen + 0.001) {
               lastAudioSeen = curAudio;
               lastAudioProgressPerf = nowPerf;
             } else if (
-              sharedAudioCtx.state !== 'running' ||
+              activeAudioCtx.state !== 'running' ||
               nowPerf - lastAudioProgressPerf > 260
             ) {
               forceWallClock = true;
@@ -2636,8 +2870,8 @@ async function runMediaRecorderFallbackPipeline(
           }
 
           const rawAudioElapsed =
-            !forceWallClock && sharedAudioCtx
-              ? Math.max(0, sharedAudioCtx.currentTime - audioStartTime)
+            !forceWallClock && activeAudioCtx
+              ? Math.max(0, activeAudioCtx.currentTime - audioStartTime)
               : wallElapsed;
 
           const elapsed = Math.min(
@@ -2653,6 +2887,7 @@ async function runMediaRecorderFallbackPipeline(
           const finalizeOrScheduleNext = () => {
             if (elapsed >= totalDuration) {
               finishing = true;
+              const stopWatchdogMs = Math.max(8_000, Math.min(45_000, Math.round(totalDuration * 60)));
               timerId = window.setTimeout(() => {
                 if (settled) return;
                 try {
@@ -2672,7 +2907,7 @@ async function runMediaRecorderFallbackPipeline(
 
                 stopWatchdogId = window.setTimeout(() => {
                   finishSuccess();
-                }, 2500);
+                }, stopWatchdogMs);
               }, 180);
               return;
             }
@@ -2692,6 +2927,11 @@ async function runMediaRecorderFallbackPipeline(
                   err instanceof Error ? err.message : 'حدث خطأ أثناء رسم مشهد الفيديو.'
                 );
                 return;
+              }
+
+              renderedFrameCount += 1;
+              if (renderedFrameCount % 900 === 0) {
+                pruneRendererCaches();
               }
 
               if (elapsed >= totalDuration || nowPerf - lastProgressEmitPerf >= 140) {
@@ -2786,32 +3026,9 @@ async function runMediaRecorderFallbackPipeline(
     }
   }
 
-  if (includeAudio) {
-    const safeDims = dimensionPlans[dimensionPlans.length - 1];
-    for (const cand of mimeCandidates.slice(0, 2)) {
-      checkAborted();
-      const reason = 'تعذر دمج مسار الصوت على هذا المتصفح، تم تصدير الفيديو بدون صوت لتجنب الفشل.';
-      try {
-        onProgress({
-          progress: 0.04,
-          currentTime: 0,
-          totalDuration,
-          statusText: 'تعذر دمج مسار الصوت على هذا المتصفح، جارٍ المحاولة بدون مسار صوتي...',
-          stage: 'rendering',
-          engineLabel: `MediaRecorder · ${cand.extension.toUpperCase()} (بدون صوت)`,
-          fallbackNotice: reason,
-        });
-        return await runRecorderAttempt(cand, safeDims, false, reason);
-      } catch (err) {
-        if (signal.aborted) throw err;
-        lastErr = err;
-      }
-    }
-  }
-
   throw lastErr instanceof Error
     ? lastErr
-    : new Error('تعذر تصدير الفيديو على هذا المتصفح. جرّب دقة 720p أو صيغة WebM.');
+    : new Error('تعذر تصدير الفيديو مع الصوت على هذا المتصفح. جرّب دقة 720p أو صيغة WebM.');
 }
 
 async function exportStoryVideoCore(
@@ -2919,7 +3136,8 @@ async function exportStoryVideoCore(
     baseHeight,
     resPref,
     qualityTier,
-    capabilities
+    capabilities,
+    totalDuration
   );
   let lastErr: unknown = null;
   let webCodecsFailureNote: string | undefined;
@@ -3091,6 +3309,7 @@ export async function exportStoryVideo(
 export const __exporterInternals = {
   buildScheduledAudioPlan,
   buildStoryScheduledAudioPlan,
+  probeWebCodecsPlans,
   resampleAudioBuffer,
   DEFAULT_EXPORT_FPS,
 };

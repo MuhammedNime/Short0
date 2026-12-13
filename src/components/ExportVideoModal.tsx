@@ -16,6 +16,7 @@ import {
   Layers,
   Loader2,
   LogOut,
+  Presentation,
   RefreshCw,
   Send,
   ShieldCheck,
@@ -31,6 +32,7 @@ import {
   ExportQualityTier,
   formatExportErrorMessage,
 } from '../canvas/exportCapabilities';
+import { estimateRemainingMs, formatDurationCompact } from '../canvas/exportSession';
 import { exportThumbnailJpg } from '../canvas/quizRenderer';
 import { exportStoryThumbnailJpg } from '../canvas/storyRenderer';
 import {
@@ -42,6 +44,11 @@ import {
   exportQuizVideo,
   exportStoryVideo,
 } from '../canvas/videoExporter';
+import {
+  PptxExportProgress,
+  PptxExportResult,
+  exportProjectToPptx,
+} from '../canvas/pptxExporter';
 import { YoutubePublishKit, generateYoutubePublishKit } from '../services/aiClient';
 import {
   YouTubeChannelInfo,
@@ -73,6 +80,11 @@ import {
 } from '../utils/projectAnalyzer';
 import { generateProjectSrt } from '../utils/subtitleExport';
 import { adaptTemplateForAspectRatio } from '../utils/marathonBlueprints';
+import {
+  buildEffectiveSelectionTemplate,
+  resolveDefaultSelectedSlideIndices,
+  resolveSelectedSlides,
+} from '../utils/exportSelection';
 import { recordYouTubePublishToCalendarAsync } from '../storage/calendarStore';
 import { GoogleSignInButton } from './YouTubePublishPanel';
 
@@ -109,9 +121,10 @@ interface ExportVideoModalProps extends SharedYouTubeProps {
   customThumbnailPreviewUrl?: string | null;
   onOpenThumbnailStudio?: () => void;
   onApplyQuickFixProject?: (updated: QuizProject) => void;
+  onOpenBatchProjects?: () => void;
 }
 
-type ExportScopeMode = 'full' | 'single' | 'splitBatch' | 'dualRatio';
+type ExportScopeMode = 'full' | 'selected' | 'splitBatch' | 'dualRatio';
 
 const EXPORT_PREFS_STORAGE_KEY = 'quizpro_export_prefs_v1';
 
@@ -170,13 +183,17 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
   customThumbnailPreviewUrl,
   onOpenThumbnailStudio,
   onApplyQuickFixProject,
+  onOpenBatchProjects,
 }) => {
   const initialExportPrefs = loadSavedExportPrefs();
   const [scopeMode, setScopeMode] = useState<ExportScopeMode>('full');
   const [formatPref, setFormatPref] = useState<ExportFormatPreference>(initialExportPrefs.formatPref);
   const [resPref, setResPref] = useState<ExportResolutionPreference>(initialExportPrefs.resPref);
   const [qualityTier, setQualityTier] = useState<ExportQualityTier>('balanced');
-  const [selectedSlideIdx, setSelectedSlideIdx] = useState(0);
+  const [selectedSlideIndices, setSelectedSlideIndices] = useState<number[]>(() =>
+    resolveDefaultSelectedSlideIndices(project.slides)
+  );
+  const [includeIntroAndEndInSelection, setIncludeIntroAndEndInSelection] = useState<boolean>(true);
   const [status, setStatus] = useState<'idle' | 'rendering' | 'done' | 'error'>('idle');
   const [progress, setProgress] = useState<ExportProgress>({
     progress: 0,
@@ -197,6 +214,10 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
   const [batchDoneCount, setBatchDoneCount] = useState(0);
   const [isSaving, setIsSaving] = useState(false);
   const [isExportingWav, setIsExportingWav] = useState(false);
+  const [isExportingPptx, setIsExportingPptx] = useState(false);
+  const [pptxProgress, setPptxProgress] = useState<PptxExportProgress | null>(null);
+  const [pptxResult, setPptxResult] = useState<PptxExportResult | null>(null);
+  const [pptxFileName, setPptxFileName] = useState<string>('');
   const [isCapturingThumb, setIsCapturingThumb] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string>('');
@@ -221,7 +242,9 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
   const analysisReport = useMemo(() => analyzeProjectBeforeExport(project), [project]);
 
   const abortRef = useRef<AbortController | null>(null);
+  const pptxAbortRef = useRef<AbortController | null>(null);
   const livePreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const renderPhaseStartedPerfRef = useRef<number>(0);
   const projectRef = useRef(project);
   projectRef.current = project;
 
@@ -236,19 +259,43 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
     }
   }, [formatPref, resPref]);
 
-  const getActiveTargetSlides = (overrideMode?: ExportScopeMode, overrideSlideIdx?: number) => {
+  const getActiveTargetSlides = (
+    overrideMode?: ExportScopeMode,
+    overrideSlideIndices?: number[]
+  ) => {
     const activeProject = projectRef.current;
     const effMode = overrideMode ?? scopeMode;
-    const effIdx = overrideSlideIdx ?? selectedSlideIdx;
-    if (effMode === 'single' && activeProject.slides[effIdx]) {
-      return [activeProject.slides[effIdx]];
+    const effIndices = overrideSlideIndices ?? selectedSlideIndices;
+    if (effMode === 'selected') {
+      const picked = resolveSelectedSlides(activeProject.slides, effIndices);
+      return picked.length > 0 ? picked : getActiveExportSlides(activeProject.slides);
     }
     return getActiveExportSlides(activeProject.slides);
   };
 
+  const getActiveTargetTemplate = (overrideMode?: ExportScopeMode) => {
+    const activeProject = projectRef.current;
+    const effMode = overrideMode ?? scopeMode;
+    if (effMode === 'selected') {
+      return buildEffectiveSelectionTemplate(
+        activeProject.template,
+        includeIntroAndEndInSelection
+      );
+    }
+    return activeProject.template;
+  };
+
+  const toggleSelectedSlideIndex = (idx: number) => {
+    setSelectedSlideIndices((prev) =>
+      prev.includes(idx)
+        ? prev.filter((item) => item !== idx)
+        : [...prev, idx].sort((a, b) => a - b)
+    );
+  };
+
   const startSingleOrFullExport = (
-    mode: 'full' | 'single',
-    slideIdx = 0,
+    mode: 'full' | 'selected',
+    slideIndices?: number[],
     overrideFormat?: ExportFormatPreference,
     overrideRes?: ExportResolutionPreference,
     overrideQuality?: ExportQualityTier
@@ -267,6 +314,9 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
       return;
     }
 
+    if (pptxAbortRef.current) {
+      pptxAbortRef.current.abort();
+    }
     if (abortRef.current) {
       abortRef.current.abort();
     }
@@ -298,9 +348,18 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
     setErrorMsg('');
 
     const targetSlides =
-      mode === 'single' && activeProject.slides[slideIdx]
-        ? [activeProject.slides[slideIdx]]
+      mode === 'selected'
+        ? resolveSelectedSlides(activeProject.slides, slideIndices ?? selectedSlideIndices)
         : getActiveExportSlides(activeProject.slides);
+    if (!isStoryMode && targetSlides.length === 0) {
+      setErrorMsg('اختر سؤالاً واحداً على الأقل لتصديره.');
+      setStatus('error');
+      return;
+    }
+    const targetTemplate =
+      mode === 'selected'
+        ? buildEffectiveSelectionTemplate(activeProject.template, includeIntroAndEndInSelection)
+        : activeProject.template;
 
     const exportOptions = {
       formatPreference: overrideFormat ?? formatPref,
@@ -309,19 +368,30 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
       getPreviewCanvas: () => livePreviewCanvasRef.current,
     };
 
+    renderPhaseStartedPerfRef.current = 0;
+
+    const handleProgressUpdate = (p: ExportProgress) => {
+      if (p.stage === 'rendering' && renderPhaseStartedPerfRef.current === 0) {
+        renderPhaseStartedPerfRef.current = performance.now();
+      } else if (p.stage === 'preparing') {
+        renderPhaseStartedPerfRef.current = 0;
+      }
+      setProgress(p);
+    };
+
     const exportTask = isStoryMode
       ? exportStoryVideo(
           activeProject,
-          (p) => setProgress(p),
+          handleProgressUpdate,
           controller.signal,
           exportOptions
         )
       : exportQuizVideo(
           targetSlides,
-          activeProject.template,
+          targetTemplate,
           activeProject.timing,
           activeProject.audio,
-          (p) => setProgress(p),
+          handleProgressUpdate,
           controller.signal,
           exportOptions
         );
@@ -332,8 +402,8 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
         const url = URL.createObjectURL(res.blob);
         const prefix = isStoryMode
           ? 'story-cinema-3d'
-          : mode === 'single'
-            ? `quiz-slide-${slideIdx + 1}`
+          : mode === 'selected'
+            ? `quiz-selected-${targetSlides.length}`
             : 'youtube-short-quiz';
         const generatedName = `${prefix}-${Date.now()}.${res.extension || 'webm'}`;
         setResult(res);
@@ -379,6 +449,9 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
     const activeProject = projectRef.current;
     if (activeProject.slides.length === 0) return;
 
+    if (pptxAbortRef.current) {
+      pptxAbortRef.current.abort();
+    }
     if (abortRef.current) {
       abortRef.current.abort();
     }
@@ -473,6 +546,9 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
     const activeProject = projectRef.current;
     if (activeProject.slides.length === 0) return;
 
+    if (pptxAbortRef.current) {
+      pptxAbortRef.current.abort();
+    }
     if (abortRef.current) {
       abortRef.current.abort();
     }
@@ -629,6 +705,9 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
       if (abortRef.current) {
         abortRef.current.abort();
       }
+      if (pptxAbortRef.current) {
+        pptxAbortRef.current.abort();
+      }
       setVideoUrl((prev) => {
         if (prev) URL.revokeObjectURL(prev);
         return null;
@@ -642,7 +721,8 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
         return null;
       });
       setScopeMode('full');
-      setSelectedSlideIdx(0);
+      setSelectedSlideIndices(resolveDefaultSelectedSlideIndices(projectRef.current.slides));
+      setIncludeIntroAndEndInSelection(true);
       setStatus('idle');
       setResult(null);
       setSecondResult(null);
@@ -650,10 +730,12 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
       setExportedFileName('');
       setSecondFileName('');
       setThirdFileName('');
-      setSecondResult(null);
-      setSecondFileName('');
       setBatchDoneCount(0);
       setIsSaving(false);
+      setIsExportingPptx(false);
+      setPptxProgress(null);
+      setPptxResult(null);
+      setPptxFileName('');
       setSaveNotice('');
       setErrorMsg('');
       setKitError('');
@@ -666,11 +748,16 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
 
     setYtPanelOpen(true);
     setScopeMode('full');
+    setSelectedSlideIndices(resolveDefaultSelectedSlideIndices(projectRef.current.slides));
+    setIncludeIntroAndEndInSelection(true);
     startSingleOrFullExport('full');
 
     return () => {
       if (abortRef.current) {
         abortRef.current.abort();
+      }
+      if (pptxAbortRef.current) {
+        pptxAbortRef.current.abort();
       }
     };
   }, [isOpen]);
@@ -740,11 +827,12 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
   const handleDownloadSrt = async () => {
     triggerHaptic('selection');
     const targetSlides = getActiveTargetSlides();
+    const targetTemplate = getActiveTargetTemplate();
     const srtContent = generateProjectSrt(
       targetSlides,
       project.timing,
       project.audio,
-      project.template
+      targetTemplate
     );
     if (!srtContent.trim()) {
       setSaveNotice('لا توجد نصوص كافية لتوليد ملف الترجمة.');
@@ -768,10 +856,11 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
     setSaveNotice('');
     try {
       const targetSlides = getActiveTargetSlides();
+      const targetTemplate = getActiveTargetTemplate();
       const wavController = new AbortController();
       const wavRes = await exportQuizAudioOnly(
         targetSlides,
-        project.template,
+        targetTemplate,
         project.timing,
         project.audio,
         (p) => {
@@ -796,6 +885,132 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
       );
     } finally {
       setIsExportingWav(false);
+    }
+  };
+
+  const handleExportPptx = async () => {
+    if (isExportingPptx) return;
+    triggerHaptic('medium');
+    try {
+      soundEngine.getContext();
+    } catch {
+      // ignore
+    }
+
+    // Cancel active video export if user switches to PowerPoint
+    if (abortRef.current) {
+      abortRef.current.abort();
+    }
+    if (status === 'rendering') {
+      setStatus('idle');
+    }
+    if (pptxAbortRef.current) {
+      pptxAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    pptxAbortRef.current = controller;
+
+    setIsExportingPptx(true);
+    setPptxResult(null);
+    setPptxFileName('');
+    setSaveNotice('');
+    setPptxProgress({
+      progress: 0.02,
+      statusText: 'جارٍ تجهيز عرض PowerPoint مع الأصوات...',
+      currentSlide: 0,
+      totalSlides: 1,
+    });
+
+    try {
+      const activeProject = projectRef.current;
+      const isStoryMode = activeProject.studioMode === 'storyStudio';
+      const targetSlides =
+        !isStoryMode && scopeMode === 'selected'
+          ? resolveSelectedSlides(activeProject.slides, selectedSlideIndices)
+          : undefined;
+      if (!isStoryMode && scopeMode === 'selected' && (!targetSlides || targetSlides.length === 0)) {
+        throw new Error('اختر سؤالاً واحداً على الأقل لتصدير العرض.');
+      }
+      const targetTemplate =
+        !isStoryMode && scopeMode === 'selected'
+          ? buildEffectiveSelectionTemplate(activeProject.template, includeIntroAndEndInSelection)
+          : undefined;
+
+      const res = await exportProjectToPptx(
+        activeProject,
+        (p) => {
+          if (!controller.signal.aborted) {
+            setPptxProgress(p);
+          }
+        },
+        controller.signal,
+        {
+          includeAudio: true,
+          resolutionPreference: resPref === '1080p' ? '1080p' : '720p',
+          slidesOverride: targetSlides,
+          templateOverride: targetTemplate,
+        }
+      );
+
+      if (controller.signal.aborted) return;
+
+      const prefix = isStoryMode
+        ? 'story-cinema-presentation'
+        : scopeMode === 'selected' && targetSlides
+          ? `quiz-selected-${targetSlides.length}`
+          : 'quiz-presentation';
+      const generatedName = `${prefix}-${Date.now()}.pptx`;
+      setPptxResult(res);
+      setPptxFileName(generatedName);
+
+      const saveRes = await saveOrDownloadBlob(res.blob, generatedName, res.mimeType);
+      if (!controller.signal.aborted) {
+        triggerHaptic('success');
+        if (saveRes.ok) {
+          const loc = saveRes.savedLocation || 'Documents / Downloads';
+          setSaveNotice(
+            saveRes.savedNatively
+              ? `تم حفظ عرض PowerPoint مع الأصوات (${res.slideCount} شريحة · ${res.audioSlideCount} بصوت) في (${loc}): ${saveRes.fileName || generatedName}`
+              : `تم تجهيز وتنزيل عرض PowerPoint مع الأصوات (.pptx) — ${res.slideCount} شريحة (${res.audioSlideCount} بصوت مدمج) ✓`
+          );
+        } else {
+          setSaveNotice(
+            `تم تجهيز عرض PowerPoint (${res.slideCount} شريحة)، اضغط «تنزيل PowerPoint (.pptx)» للحفظ.`
+          );
+        }
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        triggerHaptic('error');
+        setSaveNotice(
+          err instanceof Error
+            ? `تعذر تصدير PowerPoint: ${err.message}`
+            : 'تعذر تصدير عرض PowerPoint.'
+        );
+      }
+    } finally {
+      if (pptxAbortRef.current === controller) {
+        setIsExportingPptx(false);
+      }
+    }
+  };
+
+  const handleDownloadPptxAgain = async () => {
+    if (!pptxResult || isSaving) return;
+    triggerHaptic('medium');
+    setIsSaving(true);
+    const name = pptxFileName || `quiz-presentation-${Date.now()}.pptx`;
+    const saveRes = await saveOrDownloadBlob(pptxResult.blob, name, pptxResult.mimeType);
+    setIsSaving(false);
+    if (saveRes.ok) {
+      triggerHaptic('success');
+      setSaveNotice(
+        saveRes.savedNatively
+          ? `تم حفظ PowerPoint في (${saveRes.savedLocation || 'Documents'}): ${saveRes.fileName || name}`
+          : `بدأ تنزيل ملف PowerPoint (${name}) ✓`
+      );
+    } else if (saveRes.error) {
+      setSaveNotice(`تعذر حفظ PowerPoint: ${saveRes.error}`);
     }
   };
 
@@ -834,16 +1049,13 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
         return;
       }
 
-      const targetIdx = scopeMode === 'single' ? selectedSlideIdx : 0;
-      const targetSlides =
-        scopeMode === 'single' && project.slides[targetIdx]
-          ? [project.slides[targetIdx]]
-          : getActiveExportSlides(project.slides);
+      const targetSlides = getActiveTargetSlides();
+      const targetTemplate = getActiveTargetTemplate();
       const schedules = computeProjectTimeline(
         targetSlides,
         project.timing,
         project.audio,
-        project.template
+        targetTemplate
       );
       const sched = schedules[0];
       const captureTime = sched
@@ -853,7 +1065,7 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
         : 0.5;
       const blob = await exportThumbnailJpg(
         targetSlides,
-        project.template,
+        targetTemplate,
         project.timing,
         project.audio,
         captureTime
@@ -911,6 +1123,9 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
     triggerHaptic('light');
     if (abortRef.current) {
       abortRef.current.abort();
+    }
+    if (pptxAbortRef.current) {
+      pptxAbortRef.current.abort();
     }
     onClose();
   };
@@ -1104,7 +1319,9 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
                       onClick={() => {
                         setFormatPref(fmt.id);
                         if (scopeMode === 'full' && (status === 'done' || status === 'error')) {
-                          startSingleOrFullExport('full', 0, fmt.id, resPref, qualityTier);
+                          startSingleOrFullExport('full', undefined, fmt.id, resPref, qualityTier);
+                        } else if (scopeMode === 'selected' && (status === 'done' || status === 'error')) {
+                          startSingleOrFullExport('selected', selectedSlideIndices, fmt.id, resPref, qualityTier);
                         }
                       }}
                       className={`px-2 py-1 rounded-md text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
@@ -1139,7 +1356,9 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
                       onClick={() => {
                         setResPref(rq.id);
                         if (scopeMode === 'full' && (status === 'done' || status === 'error')) {
-                          startSingleOrFullExport('full', 0, formatPref, rq.id, qualityTier);
+                          startSingleOrFullExport('full', undefined, formatPref, rq.id, qualityTier);
+                        } else if (scopeMode === 'selected' && (status === 'done' || status === 'error')) {
+                          startSingleOrFullExport('selected', selectedSlideIndices, formatPref, rq.id, qualityTier);
                         }
                       }}
                       className={`px-2 py-1 rounded-md text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
@@ -1160,7 +1379,7 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
               <div className="flex items-center gap-1 p-0.5 rounded-lg bg-[var(--panel)] border border-[var(--pline)]">
                 {(
                   [
-                    { id: 'economy', label: 'سريع' },
+                    { id: 'economy', label: 'سريع (720p)' },
                     { id: 'balanced', label: 'متوازن' },
                     { id: 'max', label: 'فائقة' },
                   ] as { id: ExportQualityTier; label: string }[]
@@ -1174,7 +1393,9 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
                       onClick={() => {
                         setQualityTier(qt.id);
                         if (scopeMode === 'full' && (status === 'done' || status === 'error')) {
-                          startSingleOrFullExport('full', 0, formatPref, resPref, qt.id);
+                          startSingleOrFullExport('full', undefined, formatPref, resPref, qt.id);
+                        } else if (scopeMode === 'selected' && (status === 'done' || status === 'error')) {
+                          startSingleOrFullExport('selected', selectedSlideIndices, formatPref, resPref, qt.id);
                         }
                       }}
                       className={`px-2 py-1 rounded-md text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50 ${
@@ -1212,23 +1433,110 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
                 </span>
               )}
             </div>
-            {!isStoryStudio && (
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {onOpenBatchProjects && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (abortRef.current) abortRef.current.abort();
+                    if (pptxAbortRef.current) pptxAbortRef.current.abort();
+                    onOpenBatchProjects();
+                  }}
+                  title="تصدير عدة مشاريع معاً في فيديو واحد أو كفيديوهات متتالية"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--panel)] border border-[var(--pline)] hover:border-[#00B050] text-[11px] font-bold text-[var(--ptxt)] cursor-pointer shrink-0"
+                >
+                  <Layers className="w-3.5 h-3.5 text-[#00B050]" />
+                  <span>تصدير عدة مشاريع</span>
+                </button>
+              )}
               <button
                 type="button"
-                disabled={isExportingWav}
-                onClick={() => void handleDownloadWavAudioOnly()}
-                title="تصدير المسار الصوتي الكامل بدون خسارة (48kHz WAV) لبرامج المونتاج أو البودكاست"
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--panel)] border border-[var(--pline)] hover:border-[#00B050] disabled:opacity-50 text-[11px] font-bold text-[var(--ptxt)] cursor-pointer shrink-0"
+                disabled={isExportingPptx}
+                onClick={() => void handleExportPptx()}
+                title="تصدير عرض تقديمي PowerPoint (.pptx) شامل للصور والأصوات والتبديل التلقائي بدون انتظار ترميز الفيديو"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--panel)] border border-amber-500/50 hover:border-amber-400 disabled:opacity-50 text-[11px] font-bold text-[var(--ptxt)] cursor-pointer shrink-0"
               >
-                {isExportingWav ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00B050]" />
+                {isExportingPptx ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-400" />
                 ) : (
-                  <Volume2 className="w-3.5 h-3.5 text-[#00B050]" />
+                  <Presentation className="w-3.5 h-3.5 text-amber-400" />
                 )}
-                <span>{isExportingWav ? 'جارٍ تصدير WAV...' : 'تصدير الصوت فقط (WAV)'}</span>
+                <span>
+                  {isExportingPptx
+                    ? `جارٍ تجهيز PowerPoint (${Math.round((pptxProgress?.progress ?? 0) * 100)}%)...`
+                    : 'تصدير PowerPoint مع الأصوات (.pptx)'}
+                </span>
               </button>
-            )}
+              {!isStoryStudio && (
+                <button
+                  type="button"
+                  disabled={isExportingWav}
+                  onClick={() => void handleDownloadWavAudioOnly()}
+                  title="تصدير المسار الصوتي الكامل بدون خسارة (48kHz WAV) لبرامج المونتاج أو البودكاست"
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--panel)] border border-[var(--pline)] hover:border-[#00B050] disabled:opacity-50 text-[11px] font-bold text-[var(--ptxt)] cursor-pointer shrink-0"
+                >
+                  {isExportingWav ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00B050]" />
+                  ) : (
+                    <Volume2 className="w-3.5 h-3.5 text-[#00B050]" />
+                  )}
+                  <span>{isExportingWav ? 'جارٍ تصدير WAV...' : 'تصدير الصوت فقط (WAV)'}</span>
+                </button>
+              )}
+            </div>
           </div>
+
+          {(isExportingPptx || pptxResult || (status !== 'done' && saveNotice)) && (
+            <div className="flex flex-col gap-2 px-3 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/35">
+              {isExportingPptx && pptxProgress && (
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex items-center justify-between text-[11px] font-bold">
+                    <span className="truncate text-[var(--ptxt)]">{pptxProgress.statusText}</span>
+                    <span className="font-mono-nums text-amber-400 shrink-0">
+                      {Math.round(pptxProgress.progress * 100)}%
+                    </span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-[var(--panel)] overflow-hidden border border-[var(--pline)]">
+                    <div
+                      className="h-full bg-amber-400 transition-all duration-150"
+                      style={{ width: `${Math.round(pptxProgress.progress * 100)}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {status !== 'done' && saveNotice && (
+                <p
+                  className={`text-xs leading-relaxed break-words ${
+                    saveNotice.startsWith('تعذر')
+                      ? 'text-rose-500 dark:text-rose-300'
+                      : 'text-[#00B050] dark:text-[#6ee7b7]'
+                  }`}
+                >
+                  {saveNotice}
+                </p>
+              )}
+
+              {pptxResult && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="text-[var(--pmuted)]">
+                    PowerPoint جاهز: <strong className="text-[var(--ptxt)]">{pptxResult.slideCount}</strong> شريحة
+                    {pptxResult.hasAudio ? ` · ${pptxResult.audioSlideCount} بصوت مدمج` : ''} ·{' '}
+                    {(pptxResult.blob.size / (1024 * 1024)).toFixed(2)} MB
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isSaving}
+                    onClick={() => void handleDownloadPptxAgain()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold cursor-pointer disabled:opacity-60"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>تنزيل PowerPoint (.pptx)</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Pre-Export Pacing, Density & Safe-Zone Analyzer (Quiz Studio) */}
           {!isStoryStudio && (
@@ -1348,14 +1656,14 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
                 <>
                   <button
                     type="button"
-                    onClick={() => handleSwitchScope('single')}
-                    className={`flex-1 min-w-[80px] py-1.5 px-2 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
-                      scopeMode === 'single'
+                    onClick={() => handleSwitchScope('selected')}
+                    className={`flex-1 min-w-[115px] py-1.5 px-2 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                      scopeMode === 'selected'
                         ? 'bg-[#00B050] text-white'
                         : 'text-[var(--pmuted)] hover:text-[var(--ptxt)]'
                     }`}
                   >
-                    سؤال محدد
+                    أسئلة مختارة ({selectedSlideIndices.length})
                   </button>
                   <button
                     type="button"
@@ -1414,32 +1722,109 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
             </div>
           )}
 
-          {/* Idle controls for single slide or split batch mode */}
-          {!isStoryStudio && status === 'idle' && scopeMode === 'single' && (
+          {/* Idle controls for custom selected subset of slides (2, 3, or any chosen slides combined) */}
+          {!isStoryStudio && status === 'idle' && scopeMode === 'selected' && (
             <div className="flex flex-col gap-3 p-3.5 rounded-xl bg-[var(--surface)] border border-[var(--pline)]">
-              <label className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-[var(--ptxt)]">
-                  اختر السؤال لتصديره كفيديو مستقل:
+                  اختر سؤالين أو ثلاثة أو أي مجموعة أسئلة لتصديرها معاً في ملف واحد:
                 </span>
-                <select
-                  value={selectedSlideIdx}
-                  onChange={(e) => setSelectedSlideIdx(parseInt(e.target.value, 10))}
-                  className="px-3 py-2 rounded-lg bg-[var(--panel)] border border-[var(--pline)] text-xs text-[var(--ptxt)] focus:border-[#00B050] focus:outline-none"
-                >
-                  {project.slides.map((sl, i) => (
-                    <option key={sl.id} value={i}>
-                      سؤال {i + 1}: {(sl.question || '').slice(0, 48)}
-                    </option>
-                  ))}
-                </select>
+                <div className="flex flex-wrap items-center gap-1 text-[10.5px]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedSlideIndices(project.slides.slice(0, Math.min(2, project.slides.length)).map((_, i) => i))
+                    }
+                    className="px-2 py-1 rounded-md bg-[var(--panel)] border border-[var(--pline)] hover:border-[#00B050] font-bold cursor-pointer"
+                  >
+                    أول سؤالين
+                  </button>
+                  {project.slides.length >= 3 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSlideIndices([0, 1, 2])}
+                      className="px-2 py-1 rounded-md bg-[var(--panel)] border border-[var(--pline)] hover:border-[#00B050] font-bold cursor-pointer"
+                    >
+                      أول 3 أسئلة
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSlideIndices(project.slides.map((_, i) => i))}
+                    className="px-2 py-1 rounded-md bg-[var(--panel)] border border-[var(--pline)] hover:border-[#00B050] font-bold cursor-pointer"
+                  >
+                    الكل ({project.slides.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSlideIndices([])}
+                    className="px-2 py-1 rounded-md bg-[var(--panel)] border border-[var(--pline)] text-[var(--pmuted)] hover:text-[var(--ptxt)] font-bold cursor-pointer"
+                  >
+                    مسح
+                  </button>
+                </div>
+              </div>
+
+              <div className="max-h-44 overflow-y-auto rounded-lg border border-[var(--pline)] bg-[var(--panel)] divide-y divide-[var(--pline)]">
+                {project.slides.map((sl, i) => {
+                  const checked = selectedSlideIndices.includes(i);
+                  return (
+                    <label
+                      key={sl.id}
+                      className={`flex items-center justify-between gap-2 px-3 py-2 cursor-pointer transition-colors ${
+                        checked ? 'bg-[#00B050]/10' : 'hover:bg-[var(--surface)]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleSelectedSlideIndex(i)}
+                          className="w-4 h-4 accent-[#00B050] rounded shrink-0"
+                        />
+                        <span className="text-xs font-semibold truncate text-[var(--ptxt)]">
+                          سؤال {i + 1}: {(sl.question || '').trim() || 'بدون نص'}
+                        </span>
+                      </div>
+                      {sl.disabled && (
+                        <span className="text-[10px] font-bold text-amber-400 shrink-0">
+                          مستبعد افتراضياً
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+
+              <label className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--panel)] border border-[var(--pline)] cursor-pointer text-[11px] font-semibold text-[var(--ptxt)]">
+                <input
+                  type="checkbox"
+                  checked={includeIntroAndEndInSelection}
+                  onChange={(e) => setIncludeIntroAndEndInSelection(e.target.checked)}
+                  className="w-3.5 h-3.5 accent-[#00B050] rounded shrink-0"
+                />
+                <span>تضمين المقدمة التشويقية وشريحة الختام في التصدير المختار</span>
               </label>
-              <button
-                type="button"
-                onClick={() => startSingleOrFullExport('single', selectedSlideIdx)}
-                className="w-full py-2.5 rounded-xl bg-[#00B050] hover:bg-[#00c85b] text-white text-xs font-bold cursor-pointer"
-              >
-                بدء تصدير السؤال {selectedSlideIdx + 1}
-              </button>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={selectedSlideIndices.length === 0}
+                  onClick={() => startSingleOrFullExport('selected', selectedSlideIndices)}
+                  className="flex-1 py-2.5 px-3 rounded-xl bg-[#00B050] hover:bg-[#00c85b] disabled:opacity-45 text-white text-xs font-bold cursor-pointer"
+                >
+                  تصدير المختارة كفيديو واحد ({selectedSlideIndices.length})
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedSlideIndices.length === 0 || isExportingPptx}
+                  onClick={() => void handleExportPptx()}
+                  className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-[var(--panel)] border border-amber-500/50 hover:border-amber-400 disabled:opacity-45 text-xs font-bold cursor-pointer"
+                >
+                  <Presentation className="w-4 h-4 text-amber-400" />
+                  <span>PowerPoint ({selectedSlideIndices.length})</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -1487,12 +1872,31 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center justify-between text-[11px] text-[var(--pmuted)] gap-2">
-                  <span>{ratioLabel} · دمج صوت وصورة</span>
+                <div className="flex flex-wrap items-center justify-between text-[11px] text-[var(--pmuted)] gap-2">
+                  <span className="truncate">
+                    {progress.engineLabel || `${ratioLabel} · دمج صوت وصورة`}
+                    {(() => {
+                      if (renderPhaseStartedPerfRef.current <= 0 || progress.stage !== 'rendering') {
+                        return null;
+                      }
+                      const renderRatio = Math.max(0, Math.min(1, (progress.progress - 0.05) / 0.87));
+                      const remMs = estimateRemainingMs(
+                        performance.now() - renderPhaseStartedPerfRef.current,
+                        renderRatio,
+                        'rendering'
+                      );
+                      return remMs !== null ? ` · المتبقي ~${formatDurationCompact(remMs)}` : null;
+                    })()}
+                  </span>
                   <span className="font-mono-nums shrink-0">
                     {progress.currentTime.toFixed(1)} / {progress.totalDuration.toFixed(1)} ث
                   </span>
                 </div>
+                {progress.engineLabel?.includes('MediaRecorder') && (
+                  <p className="text-[10.5px] text-amber-500 dark:text-amber-300 leading-relaxed">
+                    يعمل المتصفح حالياً بالمسجل الاحتياطي (سرعة 1× مساوية لمدة الفيديو).
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -1646,6 +2050,20 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
                     </button>
                   </>
                 )}
+                <button
+                  type="button"
+                  disabled={isExportingPptx}
+                  onClick={() => void handleExportPptx()}
+                  title="تصدير المشروع كعرض PowerPoint (.pptx) مع جميع الأصوات والتبديل التلقائي"
+                  className="flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-[var(--surface)] border border-amber-500/45 hover:border-amber-400 disabled:opacity-50 text-xs font-bold transition-colors cursor-pointer"
+                >
+                  {isExportingPptx ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+                  ) : (
+                    <Presentation className="w-4 h-4 text-amber-400" />
+                  )}
+                  <span>{isExportingPptx ? '...' : 'PowerPoint'}</span>
+                </button>
                 {canNativeShare && (
                   <button
                     type="button"
@@ -1672,6 +2090,9 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
           {status === 'error' && (
             <div className="flex flex-col gap-3 p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/35">
               <p className="text-xs sm:text-sm text-rose-400 leading-relaxed">{errorMsg}</p>
+              <p className="text-[11px] text-[var(--pmuted)] leading-relaxed">
+                إذا تعذر ترميز الفيديو على هذا الجهاز أو المتصفح، يمكنك التصدير الفوري بصيغة PowerPoint مع كامل الأصوات والتبديل التلقائي بين الشرائح.
+              </p>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -1680,8 +2101,8 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
                       void startDualAspectExport();
                     } else if (scopeMode === 'splitBatch') {
                       void startSplitBatchExport();
-                    } else if (scopeMode === 'single') {
-                      startSingleOrFullExport('single', selectedSlideIdx);
+                    } else if (scopeMode === 'selected') {
+                      startSingleOrFullExport('selected', selectedSlideIndices);
                     } else {
                       startSingleOrFullExport('full');
                     }
@@ -1690,6 +2111,19 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>إعادة التصدير الآن</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isExportingPptx}
+                  onClick={() => void handleExportPptx()}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold cursor-pointer"
+                >
+                  {isExportingPptx ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Presentation className="w-3.5 h-3.5" />
+                  )}
+                  <span>تصدير بديل: PowerPoint مع الأصوات (.pptx)</span>
                 </button>
                 {formatPref !== 'webm' && (
                   <button
@@ -1700,10 +2134,10 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
                         void startDualAspectExport('webm', resPref);
                       } else if (scopeMode === 'splitBatch') {
                         void startSplitBatchExport('webm', resPref);
-                      } else if (scopeMode === 'single') {
-                        startSingleOrFullExport('single', selectedSlideIdx, 'webm', resPref);
+                      } else if (scopeMode === 'selected') {
+                        startSingleOrFullExport('selected', selectedSlideIndices, 'webm', resPref);
                       } else {
-                        startSingleOrFullExport('full', 0, 'webm', resPref);
+                        startSingleOrFullExport('full', undefined, 'webm', resPref);
                       }
                     }}
                     className="px-3 py-2 rounded-lg bg-[var(--panel)] border border-[var(--pline)] hover:border-[#00B050] text-xs font-bold text-[var(--ptxt)] cursor-pointer"
@@ -1720,10 +2154,10 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
                         void startDualAspectExport(formatPref, '720p');
                       } else if (scopeMode === 'splitBatch') {
                         void startSplitBatchExport(formatPref, '720p');
-                      } else if (scopeMode === 'single') {
-                        startSingleOrFullExport('single', selectedSlideIdx, formatPref, '720p');
+                      } else if (scopeMode === 'selected') {
+                        startSingleOrFullExport('selected', selectedSlideIndices, formatPref, '720p');
                       } else {
-                        startSingleOrFullExport('full', 0, formatPref, '720p');
+                        startSingleOrFullExport('full', undefined, formatPref, '720p');
                       }
                     }}
                     className="px-3 py-2 rounded-lg bg-[var(--panel)] border border-[var(--pline)] hover:border-[#00B050] text-xs font-bold text-[var(--ptxt)] cursor-pointer"

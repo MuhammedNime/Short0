@@ -2881,6 +2881,10 @@ export default function App({
             customThumbnailPreviewUrl={customThumbnailPreviewUrl}
             onOpenThumbnailStudio={() => setIsThumbStudioOpen(true)}
             onApplyQuickFixProject={(fixed) => updateProject(() => fixed, true)}
+            onOpenBatchProjects={() => {
+              setIsExportOpen(false);
+              setIsBatchExportOpen(true);
+            }}
           />
         </Suspense>
       )}

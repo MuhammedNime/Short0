@@ -5,16 +5,21 @@ import {
   Download,
   ExternalLink,
   Film,
+  Layers,
   Loader2,
+  Presentation,
   Square,
   UploadCloud,
   X,
   Youtube,
 } from 'lucide-react';
+import { soundEngine } from '../audio/soundEngine';
+import { exportProjectToPptx } from '../canvas/pptxExporter';
 import {
   ExportFormatPreference,
   ExportResolutionPreference,
   exportQuizVideo,
+  exportStoryVideo,
 } from '../canvas/videoExporter';
 import {
   YouTubeChannelInfo,
@@ -34,6 +39,7 @@ import {
   inferProjectWorkspaceType,
 } from '../types/quiz';
 import { recordYouTubePublishToCalendarAsync } from '../storage/calendarStore';
+import { mergeQuizProjectsForCombinedExport } from '../utils/exportSelection';
 import { saveOrDownloadBlob } from '../utils/nativeDownload';
 
 interface BatchProjectsExportModalProps {
@@ -56,6 +62,8 @@ interface BatchUploadItemResult {
   downloadedFile?: string;
 }
 
+type BatchExportMode = 'separate' | 'merged';
+
 function toLocalDateTimeInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
@@ -68,6 +76,10 @@ function getDefaultPeakScheduleLocal(): string {
   next.setDate(next.getDate() + 1);
   next.setHours(18, 0, 0, 0);
   return toLocalDateTimeInputValue(next);
+}
+
+function sanitizeExportFileName(rawName: string, fallback = 'video'): string {
+  return rawName.replace(/[^\w\u0600-\u06FF-]+/g, '-').replace(/^-+|-+$/g, '') || fallback;
 }
 
 function buildFallbackMetadata(proj: QuizProject): {
@@ -85,16 +97,22 @@ function buildFallbackMetadata(proj: QuizProject): {
     };
   }
   const wsType = inferProjectWorkspaceType(proj);
-  const firstText = (proj.slides[0]?.question || proj.name || 'تحدي سريع').trim();
+  const firstText = (
+    proj.slides[0]?.question ||
+    proj.storyScenes?.[0]?.title ||
+    proj.name ||
+    'تحدي سريع'
+  ).trim();
   const shortTitle =
     firstText.length > 72 ? `${firstText.slice(0, 69)}...` : firstText;
   const suffix = wsType === 'reminder' ? '#أدعية #قرآن #تذكير' : '#Shorts #تحدي #معلومات';
+  const snippetLines =
+    proj.studioMode === 'storyStudio'
+      ? (proj.storyScenes ?? []).slice(0, 4).map((sc, i) => `${i + 1}. ${sc.title}`)
+      : proj.slides.slice(0, 4).map((s, i) => `${i + 1}. ${s.question}`);
   return {
     title: `${shortTitle} ${wsType === 'reminder' ? '🌙' : '⚡'}`.slice(0, 96),
-    description: `${proj.name}\n\n${proj.slides
-      .slice(0, 4)
-      .map((s, i) => `${i + 1}. ${s.question}`)
-      .join('\n')}\n\n${suffix}`,
+    description: `${proj.name}\n\n${snippetLines.join('\n')}\n\n${suffix}`,
     tags:
       wsType === 'reminder'
         ? ['أدعية', 'قرآن', 'أذكار', 'Shorts', 'إسلاميات']
@@ -104,6 +122,35 @@ function buildFallbackMetadata(proj: QuizProject): {
         ? 'آمين يا رب العالمين 🤲 اكتب دعاءً في التعليقات ليؤمّن عليه الجميع.'
         : 'كم سؤالاً عرفت إجابته قبل انتهاء الوقت؟ اكتب نتيجتك في التعليقات! 👇',
   };
+}
+
+async function exportSingleProjectVideo(
+  proj: QuizProject,
+  onProgress: (progressRatio: number) => void,
+  signal: AbortSignal,
+  options: {
+    formatPreference: ExportFormatPreference;
+    resolutionPreference: ExportResolutionPreference;
+    includeAudio: boolean;
+  }
+) {
+  if (proj.studioMode === 'storyStudio') {
+    return await exportStoryVideo(
+      proj,
+      (p) => onProgress(p.progress),
+      signal,
+      options
+    );
+  }
+  return await exportQuizVideo(
+    proj.slides,
+    proj.template,
+    proj.timing,
+    proj.audio,
+    (p) => onProgress(p.progress),
+    signal,
+    options
+  );
 }
 
 export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> = ({
@@ -119,6 +166,9 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
 }) => {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [scopeFilter, setScopeFilter] = useState<'workspace' | 'all'>('workspace');
+  const [batchMode, setBatchMode] = useState<BatchExportMode>('separate');
+  const [mergedTitle, setMergedTitle] = useState('');
+  const [includeRoundDividers, setIncludeRoundDividers] = useState(true);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [resolutionPref, setResolutionPref] = useState<ExportResolutionPreference>('720p');
   const [formatPref, setFormatPref] = useState<ExportFormatPreference>('auto');
@@ -172,6 +222,16 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
     [visibleProjects, selectedIds]
   );
 
+  const selectedStoryCount = useMemo(
+    () =>
+      orderedSelectedProjects.filter((p) => p.studioMode === 'storyStudio').length,
+    [orderedSelectedProjects]
+  );
+  const selectedQuizCount = orderedSelectedProjects.length - selectedStoryCount;
+  const mergeActionDisabled =
+    orderedSelectedProjects.length === 0 ||
+    (batchMode === 'merged' && selectedQuizCount === 0);
+
   if (!isOpen) return null;
 
   const toggleProjectId = (id: string) => {
@@ -200,8 +260,21 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
     setIsRunning(false);
   };
 
+  const loadOrderedProjects = async (signal: AbortSignal): Promise<QuizProject[]> => {
+    const loadedList: QuizProject[] = [];
+    for (const summary of orderedSelectedProjects) {
+      if (signal.aborted) break;
+      const loaded =
+        summary.id === currentProject.id
+          ? currentProject
+          : await loadProjectById(summary.id);
+      if (loaded) loadedList.push(loaded);
+    }
+    return loadedList;
+  };
+
   const runBatchDownload = async () => {
-    if (isRunning || orderedSelectedProjects.length === 0) return;
+    if (isRunning || mergeActionDisabled) return;
     setErrorMsg('');
     setResults([]);
     setIsRunning(true);
@@ -211,6 +284,56 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
 
     const doneItems: BatchUploadItemResult[] = [];
     try {
+      await soundEngine.unlock().catch(() => undefined);
+
+      if (batchMode === 'merged') {
+        setStatusText('جارٍ تجميع ودمج المشاريع المختارة...');
+        const loadedList = await loadOrderedProjects(controller.signal);
+        if (controller.signal.aborted) return;
+
+        const { mergedProject, includedProjectCount, skippedStoryCount } =
+          mergeQuizProjectsForCombinedExport(loadedList, {
+            title: mergedTitle,
+            includeRoundDividers,
+          });
+
+        setStatusText(
+          `تصدير فيديو واحد مدمج (${includedProjectCount} مشاريع · ${mergedProject.slides.length} مشهد)...`
+        );
+        const exported = await exportSingleProjectVideo(
+          mergedProject,
+          (ratio) => setProgressPct(Math.round(ratio * 100)),
+          controller.signal,
+          {
+            formatPreference: formatPref,
+            resolutionPreference: resolutionPref,
+            includeAudio: true,
+          }
+        );
+        const safeName = `${sanitizeExportFileName(mergedProject.name, 'merged-quiz')}.${
+          exported.extension
+        }`;
+        await saveOrDownloadBlob(exported.blob, safeName, exported.mimeType);
+        doneItems.push({
+          projectId: mergedProject.id,
+          name: mergedProject.name,
+          downloadedFile: safeName,
+        });
+        setResults([...doneItems]);
+        if (!controller.signal.aborted) {
+          setProgressPct(100);
+          const skipSuffix =
+            skippedStoryCount > 0 ? ` (تم تخطي ${skippedStoryCount} قصة 3D)` : '';
+          setStatusText(
+            `اكتمل تصدير الفيديو المدمج من ${includedProjectCount} مشاريع بنجاح ✓${skipSuffix}`
+          );
+          onCompleted?.(
+            `تم دمج وتصدير ${includedProjectCount} مشاريع في فيديو واحد بنجاح ✓${skipSuffix}`
+          );
+        }
+        return;
+      }
+
       for (let i = 0; i < orderedSelectedProjects.length; i++) {
         if (controller.signal.aborted) break;
         const summary = orderedSelectedProjects[i];
@@ -223,13 +346,10 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
             : await loadProjectById(summary.id);
         if (!loaded) continue;
 
-        const exported = await exportQuizVideo(
-          loaded.slides,
-          loaded.template,
-          loaded.timing,
-          loaded.audio,
-          (p) => {
-            const overall = ((i + p.progress) / orderedSelectedProjects.length) * 100;
+        const exported = await exportSingleProjectVideo(
+          loaded,
+          (ratio) => {
+            const overall = ((i + ratio) / orderedSelectedProjects.length) * 100;
             setProgressPct(Math.round(overall));
           },
           controller.signal,
@@ -240,7 +360,7 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
           }
         );
 
-        const safeName = `${loaded.name.replace(/[^\w\u0600-\u06FF-]+/g, '-') || 'video'}.${
+        const safeName = `${sanitizeExportFileName(loaded.name, 'video')}.${
           exported.extension
         }`;
         await saveOrDownloadBlob(exported.blob, safeName, exported.mimeType);
@@ -266,8 +386,113 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
     }
   };
 
+  const runBatchPptxExport = async () => {
+    if (isRunning || mergeActionDisabled) return;
+    setErrorMsg('');
+    setResults([]);
+    setIsRunning(true);
+    setProgressPct(0);
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    const doneItems: BatchUploadItemResult[] = [];
+    try {
+      if (batchMode === 'merged') {
+        setStatusText('جارٍ تجميع المشاريع في عرض PowerPoint واحد مع الأصوات...');
+        const loadedList = await loadOrderedProjects(controller.signal);
+        if (controller.signal.aborted) return;
+
+        const { mergedProject, includedProjectCount, skippedStoryCount } =
+          mergeQuizProjectsForCombinedExport(loadedList, {
+            title: mergedTitle,
+            includeRoundDividers,
+          });
+
+        const pptxRes = await exportProjectToPptx(
+          mergedProject,
+          (p) => setProgressPct(Math.round((p.progress || 0) * 100)),
+          controller.signal,
+          {
+            includeAudio: true,
+            resolutionPreference: resolutionPref === '1080p' ? '1080p' : '720p',
+          }
+        );
+        const safeName = `${sanitizeExportFileName(mergedProject.name, 'merged-quiz')}.pptx`;
+        await saveOrDownloadBlob(pptxRes.blob, safeName, pptxRes.mimeType);
+        doneItems.push({
+          projectId: mergedProject.id,
+          name: mergedProject.name,
+          downloadedFile: safeName,
+        });
+        setResults([...doneItems]);
+        if (!controller.signal.aborted) {
+          setProgressPct(100);
+          const skipSuffix =
+            skippedStoryCount > 0 ? ` (تم تخطي ${skippedStoryCount} قصة 3D)` : '';
+          setStatusText(
+            `اكتمل تصدير PowerPoint المدمج (${pptxRes.slideCount} شريحة مع الأصوات) ✓${skipSuffix}`
+          );
+          onCompleted?.(
+            `تم دمج وتصدير ${includedProjectCount} مشاريع في ملف PowerPoint واحد مع الأصوات ✓${skipSuffix}`
+          );
+        }
+        return;
+      }
+
+      for (let i = 0; i < orderedSelectedProjects.length; i++) {
+        if (controller.signal.aborted) break;
+        const summary = orderedSelectedProjects[i];
+        setStatusText(
+          `تصدير PowerPoint (${i + 1} / ${orderedSelectedProjects.length}): ${summary.name}`
+        );
+        const loaded =
+          summary.id === currentProject.id
+            ? currentProject
+            : await loadProjectById(summary.id);
+        if (!loaded) continue;
+
+        const pptxRes = await exportProjectToPptx(
+          loaded,
+          (p) => {
+            const overall = ((i + (p.progress || 0)) / orderedSelectedProjects.length) * 100;
+            setProgressPct(Math.round(overall));
+          },
+          controller.signal,
+          {
+            includeAudio: true,
+            resolutionPreference: resolutionPref === '1080p' ? '1080p' : '720p',
+          }
+        );
+
+        const safeName = `${sanitizeExportFileName(loaded.name, 'presentation')}.pptx`;
+        await saveOrDownloadBlob(pptxRes.blob, safeName, pptxRes.mimeType);
+        doneItems.push({
+          projectId: loaded.id,
+          name: loaded.name,
+          downloadedFile: safeName,
+        });
+        setResults([...doneItems]);
+      }
+
+      if (!controller.signal.aborted) {
+        setProgressPct(100);
+        setStatusText(`اكتمل تصدير ${doneItems.length} ملف PowerPoint مع الأصوات ✓`);
+        onCompleted?.(`تم تصدير ${doneItems.length} عروض PowerPoint مع الأصوات ✓`);
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'تعذر إكمال تصدير ملفات PowerPoint.'
+        );
+      }
+    } finally {
+      setIsRunning(false);
+      abortRef.current = null;
+    }
+  };
+
   const runBatchYouTubeUpload = async () => {
-    if (isRunning || orderedSelectedProjects.length === 0) return;
+    if (isRunning || mergeActionDisabled) return;
     if (!ytConnected) {
       setErrorMsg('اربط حساب YouTube أولاً لتفعيل الرفع والجدولة المتباعدة.');
       return;
@@ -292,6 +517,83 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
 
     const doneItems: BatchUploadItemResult[] = [];
     try {
+      await soundEngine.unlock().catch(() => undefined);
+
+      if (batchMode === 'merged') {
+        setStatusText('جارٍ دمج المشاريع المختارة للرفع على YouTube...');
+        const loadedList = await loadOrderedProjects(controller.signal);
+        if (controller.signal.aborted) return;
+
+        const { mergedProject, includedProjectCount, skippedStoryCount } =
+          mergeQuizProjectsForCombinedExport(loadedList, {
+            title: mergedTitle,
+            includeRoundDividers,
+          });
+
+        setStatusText(
+          `تصدير الفيديو المدمج (${includedProjectCount} مشاريع) قبل الرفع لـ YouTube...`
+        );
+        const exported = await exportSingleProjectVideo(
+          mergedProject,
+          (ratio) => setProgressPct(Math.round(ratio * 65)),
+          controller.signal,
+          {
+            formatPreference: formatPref,
+            resolutionPreference: resolutionPref,
+            includeAudio: true,
+          }
+        );
+        if (controller.signal.aborted) return;
+
+        const meta = buildFallbackMetadata(mergedProject);
+        const publishAtIso = useStaggerSchedule
+          ? new Date(baseMs).toISOString()
+          : undefined;
+
+        const uploadRes = await uploadVideoToYouTube({
+          blob: exported.blob,
+          mimeType: exported.mimeType,
+          title: meta.title,
+          description: meta.description,
+          tags: meta.tags,
+          privacyStatus: useStaggerSchedule ? 'private' : privacyMode,
+          publishAtIso,
+          pinnedComment: meta.pinnedComment,
+          onProgress: (pct, stage) => {
+            setProgressPct(Math.round(65 + (pct / 100) * 35));
+            setStatusText(`رفع الفيديو المدمج: ${stage}`);
+          },
+        });
+
+        doneItems.push({
+          projectId: mergedProject.id,
+          name: mergedProject.name,
+          videoUrl: uploadRes.videoUrl,
+          scheduledIso: publishAtIso,
+        });
+        void recordYouTubePublishToCalendarAsync({
+          projectId: mergedProject.id,
+          projectName: mergedProject.name,
+          workspaceType: mergedProject.workspaceType,
+          scheduledIso: publishAtIso,
+          videoUrl: uploadRes.videoUrl,
+        });
+        setResults([...doneItems]);
+
+        if (!controller.signal.aborted) {
+          setProgressPct(100);
+          const skipSuffix =
+            skippedStoryCount > 0 ? ` (تم تخطي ${skippedStoryCount} قصة 3D)` : '';
+          setStatusText(
+            `تم رفع الفيديو المدمج (${includedProjectCount} مشاريع) على YouTube بنجاح ✓${skipSuffix}`
+          );
+          onCompleted?.(
+            `تم دمج ${includedProjectCount} مشاريع ورفعها في فيديو واحد على YouTube ✓${skipSuffix}`
+          );
+        }
+        return;
+      }
+
       for (let i = 0; i < orderedSelectedProjects.length; i++) {
         if (controller.signal.aborted) break;
         const summary = orderedSelectedProjects[i];
@@ -304,13 +606,10 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
             : await loadProjectById(summary.id);
         if (!loaded) continue;
 
-        const exported = await exportQuizVideo(
-          loaded.slides,
-          loaded.template,
-          loaded.timing,
-          loaded.audio,
-          (p) => {
-            const overall = ((i + p.progress * 0.65) / orderedSelectedProjects.length) * 100;
+        const exported = await exportSingleProjectVideo(
+          loaded,
+          (ratio) => {
+            const overall = ((i + ratio * 0.65) / orderedSelectedProjects.length) * 100;
             setProgressPct(Math.round(overall));
           },
           controller.signal,
@@ -392,10 +691,10 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
             <Film className="w-5 h-5 text-[#00B050] shrink-0" />
             <div className="flex flex-col min-w-0">
               <h2 className="text-sm font-extrabold truncate">
-                تصدير وجدولة عدة مشاريع دفعة واحدة
+                تصدير ودمج وجدولة عدة مشاريع
               </h2>
               <span className="text-[11px] text-[var(--pmuted)] truncate">
-                تحويل المشاريع المختارة إلى فيديوهات متتالية أو رفعها لـ YouTube بجدول زمني متباعد
+                صدّر المشاريع المختارة كفيديوهات أو عروض PowerPoint مستقلة، أو ادمجها معاً في فيديو واحد
               </span>
             </div>
           </div>
@@ -412,6 +711,75 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-4">
+          {/* 0. Batch Mode Switcher */}
+          <div className="flex flex-col gap-2 p-3 rounded-xl bg-[var(--surface)] border border-[var(--pline)]">
+            <div className="flex items-center gap-2 text-xs font-extrabold">
+              <Layers className="w-4 h-4 text-[#00B050]" />
+              <span>طريقة إخراج المشاريع المختارة</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={isRunning}
+                onClick={() => setBatchMode('separate')}
+                className={`px-3 py-2 rounded-xl border text-right transition-colors cursor-pointer ${
+                  batchMode === 'separate'
+                    ? 'bg-[#00B050]/15 border-[#00B050] text-[var(--ptxt)]'
+                    : 'bg-[var(--panel)] border-[var(--pline)] text-[var(--pmuted)] hover:text-[var(--ptxt)]'
+                }`}
+              >
+                <div className="text-xs font-extrabold">كل مشروع في ملف مستقل</div>
+                <div className="text-[10px] opacity-80">
+                  تصدير متتابع لكل المشاريع (يشمل المسابقات وقصص 3D)
+                </div>
+              </button>
+              <button
+                type="button"
+                disabled={isRunning}
+                onClick={() => setBatchMode('merged')}
+                className={`px-3 py-2 rounded-xl border text-right transition-colors cursor-pointer ${
+                  batchMode === 'merged'
+                    ? 'bg-[#00B050]/15 border-[#00B050] text-[var(--ptxt)]'
+                    : 'bg-[var(--panel)] border-[var(--pline)] text-[var(--pmuted)] hover:text-[var(--ptxt)]'
+                }`}
+              >
+                <div className="text-xs font-extrabold">دمج المشاريع في فيديو / عرض واحد</div>
+                <div className="text-[10px] opacity-80">
+                  يجمع أسئلة عدة مشاريع بالترتيب داخل فيديو واحد أو PowerPoint واحد
+                </div>
+              </button>
+            </div>
+
+            {batchMode === 'merged' && (
+              <div className="flex flex-col gap-2 pt-2 border-t border-[var(--pline)]/60">
+                <input
+                  type="text"
+                  disabled={isRunning}
+                  value={mergedTitle}
+                  onChange={(e) => setMergedTitle(e.target.value)}
+                  placeholder="عنوان الفيديو المدمج (اختياري — يُنشأ تلقائياً من أسماء المشاريع)"
+                  className="px-2.5 py-1.5 rounded-lg bg-[var(--panel)] border border-[var(--pline)] text-xs font-semibold"
+                />
+                <label className="flex items-center gap-2 cursor-pointer text-[11px] font-semibold">
+                  <input
+                    type="checkbox"
+                    disabled={isRunning}
+                    checked={includeRoundDividers}
+                    onChange={(e) => setIncludeRoundDividers(e.target.checked)}
+                    className="w-4 h-4 accent-[#00B050]"
+                  />
+                  <span>إضافة شريحة عنوان فاصلة باسم كل مشروع قبل أسئلته</span>
+                </label>
+                {selectedStoryCount > 0 && (
+                  <div className="px-2.5 py-1.5 rounded-lg bg-amber-500/12 border border-amber-500/35 text-[11px] text-amber-200">
+                    ملاحظة: وضع الدمج يجمع مشاريع المسابقات والريلز النصية فقط؛ سيتم تخطي{' '}
+                    {selectedStoryCount} مشروع قصة 3D عند الدمج (لتصديرها اختر &quot;كل مشروع في ملف مستقل&quot;).
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           {/* 1. Scope & Selection */}
           <div className="flex flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -470,9 +838,12 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
               ) : (
                 visibleProjects.map((p) => {
                   const checked = selectedIds.has(p.id);
+                  const isStory = p.studioMode === 'storyStudio';
                   const ws =
-                    WORKSPACE_TYPES.find((w) => w.id === (p.workspaceType ?? 'quiz4'))
-                      ?.shortLabel || 'مسابقة';
+                    isStory
+                      ? 'قصة 3D'
+                      : WORKSPACE_TYPES.find((w) => w.id === (p.workspaceType ?? 'quiz4'))
+                          ?.shortLabel || 'مسابقة';
                   return (
                     <label
                       key={p.id}
@@ -570,7 +941,11 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
                 className="w-4 h-4 accent-[#00B050]"
               />
               <CalendarClock className="w-3.5 h-3.5 text-[var(--gold)]" />
-              <span>جدولة الفيديوهات متباعدة تلقائياً في أوقات الذروة</span>
+              <span>
+                {batchMode === 'merged'
+                  ? 'جدولة موعد نشر الفيديو المدمج'
+                  : 'جدولة الفيديوهات متباعدة تلقائياً في أوقات الذروة'}
+              </span>
             </label>
 
             {useStaggerSchedule ? (
@@ -586,20 +961,22 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
                     className="px-2.5 py-1.5 rounded-lg bg-[var(--panel)] border border-[var(--pline)] text-xs font-mono-nums"
                   />
                 </label>
-                <label className="flex flex-col gap-1">
-                  <span className="text-[11px] text-[var(--pmuted)]">الفاصل الزمني بين كل فيديو</span>
-                  <select
-                    disabled={isRunning}
-                    value={intervalHours}
-                    onChange={(e) => setIntervalHours(Number(e.target.value))}
-                    className="px-2.5 py-1.5 rounded-lg bg-[var(--panel)] border border-[var(--pline)] text-xs font-bold"
-                  >
-                    <option value={4}>كل 4 ساعات</option>
-                    <option value={6}>كل 6 ساعات</option>
-                    <option value={12}>كل 12 ساعة (مرتين يومياً)</option>
-                    <option value={24}>كل 24 ساعة (فيديو يومياً)</option>
-                  </select>
-                </label>
+                {batchMode === 'separate' && (
+                  <label className="flex flex-col gap-1">
+                    <span className="text-[11px] text-[var(--pmuted)]">الفاصل الزمني بين كل فيديو</span>
+                    <select
+                      disabled={isRunning}
+                      value={intervalHours}
+                      onChange={(e) => setIntervalHours(Number(e.target.value))}
+                      className="px-2.5 py-1.5 rounded-lg bg-[var(--panel)] border border-[var(--pline)] text-xs font-bold"
+                    >
+                      <option value={4}>كل 4 ساعات</option>
+                      <option value={6}>كل 6 ساعات</option>
+                      <option value={12}>كل 12 ساعة (مرتين يومياً)</option>
+                      <option value={24}>كل 24 ساعة (فيديو يومياً)</option>
+                    </select>
+                  </label>
+                )}
               </div>
             ) : (
               <label className="flex flex-col gap-1">
@@ -699,22 +1076,41 @@ export const BatchProjectsExportModal: React.FC<BatchProjectsExportModalProps> =
               <>
                 <button
                   type="button"
-                  disabled={orderedSelectedProjects.length === 0}
+                  disabled={mergeActionDisabled}
+                  onClick={() => void runBatchPptxExport()}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[var(--panel)] border border-[var(--pline)] hover:border-amber-400 disabled:opacity-45 text-xs font-bold cursor-pointer whitespace-nowrap"
+                >
+                  <Presentation className="w-4 h-4 text-amber-400" />
+                  <span>
+                    {batchMode === 'merged' ? 'PowerPoint واحد مدمج' : 'تصدير PowerPoint للكل'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={mergeActionDisabled}
                   onClick={() => void runBatchDownload()}
                   className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--panel)] border border-[var(--pline)] hover:border-[#00B050] disabled:opacity-45 text-xs font-bold cursor-pointer whitespace-nowrap"
                 >
                   <Download className="w-4 h-4 text-[#00B050]" />
-                  <span>تصدير وتنزيل الكل</span>
+                  <span>
+                    {batchMode === 'merged' ? 'دمج وتنزيل فيديو واحد' : 'تصدير وتنزيل الكل'}
+                  </span>
                 </button>
                 <button
                   type="button"
-                  disabled={orderedSelectedProjects.length === 0}
+                  disabled={mergeActionDisabled}
                   onClick={() => void runBatchYouTubeUpload()}
                   className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00B050] hover:bg-[#00c85b] disabled:opacity-45 text-white text-xs font-extrabold cursor-pointer whitespace-nowrap"
                 >
                   <UploadCloud className="w-4 h-4" />
                   <span>
-                    {useStaggerSchedule ? 'تصدير وجدولة على YouTube' : 'تصدير ورفع لـ YouTube'}
+                    {batchMode === 'merged'
+                      ? useStaggerSchedule
+                        ? 'دمج وجدولة على YouTube'
+                        : 'دمج ورفع لـ YouTube'
+                      : useStaggerSchedule
+                        ? 'تصدير وجدولة على YouTube'
+                        : 'تصدير ورفع لـ YouTube'}
                   </span>
                 </button>
               </>

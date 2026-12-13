@@ -393,6 +393,22 @@ async function hydrateDataUrl(
   return undefined;
 }
 
+export async function resolveIdbAssetArrayBuffer(pointer: string): Promise<ArrayBuffer | null> {
+  if (!pointer || typeof pointer !== 'string' || !pointer.startsWith(ASSET_POINTER_PREFIX)) {
+    return null;
+  }
+  const hash = pointer.slice(ASSET_POINTER_PREFIX.length);
+  try {
+    const blob = await idbGet<Blob>(`${ASSET_BLOB_PREFIX}${hash}`);
+    if (blob instanceof Blob && blob.size > 0) {
+      return await blob.arrayBuffer();
+    }
+  } catch {
+    // ignore IndexedDB lookup failure
+  }
+  return null;
+}
+
 export async function offloadProjectMediaBlobs(project: QuizProject): Promise<QuizProject> {
   const tpl = { ...project.template };
   tpl.customBgDataUrl = await offloadDataUrl(tpl.customBgDataUrl);

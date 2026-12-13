@@ -7,7 +7,7 @@ export interface QualityTierSpec {
   label: string;
   shortDesc: string;
   preferredResolution: '720p' | '1080p';
-  fps: 30;
+  fps: number;
   bitrate720p: number;
   bitrate1080p: number;
 }
@@ -16,9 +16,9 @@ export const EXPORT_QUALITY_TIERS: Record<ExportQualityTier, QualityTierSpec> = 
   economy: {
     id: 'economy',
     label: 'اقتصادية',
-    shortDesc: '720p · 30fps (أسرع وحجم أصغر)',
+    shortDesc: '720p · 24fps (أسرع وحجم أصغر)',
     preferredResolution: '720p',
-    fps: 30,
+    fps: 24,
     bitrate720p: 2_600_000,
     bitrate1080p: 3_800_000,
   },
@@ -136,7 +136,8 @@ export function resolveExportDimensionPlans(
   baseHeight: number,
   resPref: ExportResolutionPreference,
   qualityTier: ExportQualityTier = 'balanced',
-  capabilities?: Pick<ExportCapabilitiesReport, 'isMobile' | 'supports1080pWebCodecs'>
+  capabilities?: Pick<ExportCapabilitiesReport, 'isMobile' | 'supports1080pWebCodecs'>,
+  totalDurationSec = 0
 ): DimensionsPlan[] {
   const tierSpec = EXPORT_QUALITY_TIERS[qualityTier] ?? EXPORT_QUALITY_TIERS.balanced;
   const fullDims = computeScaledDimensions(baseWidth, baseHeight, '1080p');
@@ -171,12 +172,13 @@ export function resolveExportDimensionPlans(
     return [fullPlan, hdPlan];
   }
 
-  // 'auto': follow quality tier preference; economy prefers 720p, balanced/max prefer 1080p on desktop or capable WebCodecs devices, 720p on mobile fallback
+  // 'auto': economy prefers 720p; long-form (>=3 min) balanced also prefers 720p first for 2-3x faster rendering; max/short desktop tries 1080p first
   if (qualityTier === 'economy') {
     return [hdPlan];
   }
   const mobile = capabilities?.isMobile ?? isMobileBrowser();
-  if (mobile && qualityTier === 'balanced') {
+  const isLongVideo = totalDurationSec >= 180;
+  if (qualityTier === 'balanced' && (mobile || isLongVideo)) {
     return [hdPlan, fullPlan];
   }
   if (mobile && qualityTier === 'max') {
@@ -313,8 +315,8 @@ export async function probeExportCapabilities(
   let supports1080pWebm = false;
 
   if (hasWebCodecsVideo) {
-    const avcProbeCodecs = ['avc1.42E01F', 'avc1.4d002a', 'avc1.640028', 'avc1.420028'];
-    for (const codec of avcProbeCodecs) {
+    const avcProbeCodecs720 = ['avc1.42E01F', 'avc1.4d002a', 'avc1.640028', 'avc1.420028'];
+    for (const codec of avcProbeCodecs720) {
       const ok720 = await isVideoCodecSupportedSafe({
         codec,
         width: 720,
@@ -327,6 +329,10 @@ export async function probeExportCapabilities(
         supports720pAvc = true;
         if (!supportedVideoCodecs.includes(codec)) supportedVideoCodecs.push(codec);
       }
+    }
+
+    const avcProbeCodecs1080 = ['avc1.640028', 'avc1.4d002a', 'avc1.4d0028', 'avc1.420028'];
+    for (const codec of avcProbeCodecs1080) {
       const ok1080 = await isVideoCodecSupportedSafe({
         codec,
         width: 1080,
@@ -479,24 +485,38 @@ export function formatExportErrorMessage(err: unknown): string {
   if (lower.includes('abort') || lower.includes('cancel') || lower.includes('إلغاء')) {
     return 'تم إلغاء تصدير الفيديو بأمان.';
   }
-  if (lower.includes('memory') || lower.includes('oom') || lower.includes('allocation')) {
-    return 'ذاكرة الجهاز غير كافية لهذه الدقة. اختر الجودة الاقتصادية (720p) وأعد المحاولة.';
+  if (
+    lower.includes('memory') ||
+    lower.includes('oom') ||
+    lower.includes('allocation') ||
+    lower.includes('rangeerror') ||
+    lower.includes('array buffer')
+  ) {
+    return 'ذاكرة الجهاز غير كافية لهذه الدقة أو طول الفيديو. اختر دقة 720p أو الجودة الاقتصادية وأعد المحاولة.';
   }
   if (lower.includes('notsupported') || lower.includes('not supported') || lower.includes('codec')) {
     return 'ترميز الفيديو أو الصوت المطلوب غير مدعوم على هذا الجهاز. جرّب الصيغة التلقائية أو WebM.';
   }
   if (lower.includes('audio') && (lower.includes('encode') || lower.includes('suspended') || lower.includes('track'))) {
-    return 'تعذر معالجة مسار الصوت على هذا الجهاز. يمكنك إعادة المحاولة أو التصدير بدون صوت.';
+    return 'تعذر معالجة مسار الصوت على هذا الجهاز. اضغط داخل الصفحة وأعد المحاولة.';
   }
   if (lower.includes('mediarecorder')) {
     return 'تعذر تسجيل الفيديو عبر مسجل المتصفح. جرّب دقة 720p أو صيغة WebM.';
   }
-  if (lower.includes('permission') || lower.includes('storage') || lower.includes('mediastore')) {
+  if (
+    lower.includes('permission') ||
+    lower.includes('storage') ||
+    lower.includes('mediastore') ||
+    lower.includes('quota')
+  ) {
     return 'تعذر حفظ ملف الفيديو في ذاكرة الجهاز. تأكد من توفر مساحة تخزين كافية ومنح الإذن اللازم.';
   }
   if (lower.includes('timeout') || lower.includes('مهلة') || lower.includes('stall')) {
     return 'استغرقت عملية الترميز وقتاً أطول من المتوقع وتوقفت لحماية الجهاز. جرّب دقة 720p.';
   }
+  if (lower.includes('encodingerror') || lower.includes('invalidstateerror') || lower.includes('mux')) {
+    return 'تعذر إتمام ترميز الفيديو بهذه الصيغة على المتصفح. جرّب صيغة WebM أو دقة 720p.';
+  }
 
-  return 'تعذر إتمام تصدير الفيديو بهذه الإعدادات. جرّب دقة 720p أو الصيغة التلقائية.';
+  return 'تعذر إتمام تصدير الفيديو بهذه الإعدادات. جرّب دقة 720p أو صيغة WebM.';
 }

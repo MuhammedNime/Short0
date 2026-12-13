@@ -73,6 +73,9 @@ export function normalizeExportMime(mimeType?: string, fileName?: string): strin
   if (lower.endsWith('.json')) return 'application/json';
   if (lower.endsWith('.wav')) return 'audio/wav';
   if (lower.endsWith('.mp3')) return 'audio/mpeg';
+  if (lower.endsWith('.pptx')) {
+    return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  }
   return 'application/octet-stream';
 }
 
@@ -91,7 +94,10 @@ export function ensureMatchingFileName(fileName: string, safeMime: string): stri
               ? '.json'
               : safeMime === 'audio/wav'
                 ? '.wav'
-                : '';
+                : safeMime ===
+                    'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+                  ? '.pptx'
+                  : '';
   if (!expectedExt) return clean;
   const lower = clean.toLowerCase();
   if (lower.endsWith(expectedExt)) return clean;
@@ -320,7 +326,7 @@ export async function saveOrDownloadBlob(
   document.body.appendChild(a);
   a.click();
   a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
   options?.onProgress?.(1);
   return { savedNatively: false, ok: true, fileName: safeFileName };
 }

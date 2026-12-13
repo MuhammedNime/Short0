@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import JSZip from 'jszip';
 import {
   EXPORT_QUALITY_TIERS,
   computeScaledDimensions,
@@ -13,6 +14,11 @@ import {
   exportSessionManager,
   formatDurationCompact,
 } from '../src/canvas/exportSession';
+import {
+  PPTX_MIME_TYPE,
+  encodeAudioSliceToWavBytes,
+  exportProjectToPptx,
+} from '../src/canvas/pptxExporter';
 import { __exporterInternals, exportQuizVideo, exportStoryVideo } from '../src/canvas/videoExporter';
 import {
   ensureMatchingFileName,
@@ -22,6 +28,12 @@ import {
 } from '../src/utils/nativeDownload';
 import { soundEngine } from '../src/audio/soundEngine';
 import { createDefaultStoryProject, normalizeLoadedProject } from '../src/storage/projectStore';
+import {
+  buildEffectiveSelectionTemplate,
+  mergeQuizProjectsForCombinedExport,
+  resolveDefaultSelectedSlideIndices,
+  resolveSelectedSlides,
+} from '../src/utils/exportSelection';
 import {
   applyStudioThemePreset,
   AudioSettings,
@@ -62,6 +74,7 @@ interface MockMetrics {
   canvasesZeroed: number;
   domNodesAdded: number;
   domNodesRemoved: number;
+  offlineContextsRendered: number;
 }
 
 function createFreshMetrics(): MockMetrics {
@@ -86,6 +99,7 @@ function createFreshMetrics(): MockMetrics {
     canvasesZeroed: 0,
     domNodesAdded: 0,
     domNodesRemoved: 0,
+    offlineContextsRendered: 0,
   };
 }
 
@@ -182,6 +196,8 @@ interface EnvOptions {
   audioSampleRate?: number;
   supportedContainers?: { mp4: boolean; webm: boolean };
   audioContextState?: 'running' | 'suspended';
+  keepAudioContextSuspended?: boolean;
+  offlineRenderMaxSamples?: number;
   mediaRecorderThrowWithBitrate?: boolean;
   mediaRecorderMimes?: string[];
 }
@@ -284,7 +300,9 @@ function installMockEnvironment(metrics: MockMetrics, opts: EnvOptions = {}) {
       return (performance.now() - this.startWall) / 1000;
     }
     async resume() {
-      this.state = 'running';
+      if (!opts.keepAudioContextSuspended) {
+        this.state = 'running';
+      }
     }
     createMediaStreamDestination() {
       metrics.mediaRecorderTotalTracks += 1;
@@ -387,6 +405,10 @@ function installMockEnvironment(metrics: MockMetrics, opts: EnvOptions = {}) {
       };
     }
     async startRendering() {
+      if (opts.offlineRenderMaxSamples && this.len > opts.offlineRenderMaxSamples) {
+        throw new RangeError('Array buffer allocation failed (simulated monolithic OOM)');
+      }
+      metrics.offlineContextsRendered += 1;
       return makeSampleBuffer(this.sampleRate, this.len / this.sampleRate, 2);
     }
   }
@@ -897,6 +919,7 @@ async function runAllTests() {
     assert.deepEqual(d1080p, { width: 1080, height: 1920 });
 
     assert.equal(EXPORT_QUALITY_TIERS.economy.preferredResolution, '720p');
+    assert.equal(EXPORT_QUALITY_TIERS.economy.fps, 24);
     assert.equal(EXPORT_QUALITY_TIERS.balanced.preferredResolution, '1080p');
     assert.equal(EXPORT_QUALITY_TIERS.max.preferredResolution, '1080p');
 
@@ -907,12 +930,23 @@ async function runAllTests() {
     assert.equal(plansMax[0].label, '1080p');
     assert.equal(plansMax[1].label, '720p');
 
+    const plansLongDesktop = resolveExportDimensionPlans(
+      1080,
+      1920,
+      'auto',
+      'balanced',
+      { isMobile: false, supports1080pWebCodecs: true },
+      600
+    );
+    assert.equal(plansLongDesktop[0].label, '720p');
+
     const plansEcon = resolveExportDimensionPlans(1080, 1920, 'auto', 'economy', {
       isMobile: true,
       supports1080pWebCodecs: true,
     });
     assert.equal(plansEcon.length, 1);
     assert.equal(plansEcon[0].label, '720p');
+    assert.equal(plansEcon[0].fps, 24);
 
     const caps = await probeExportCapabilities(true);
     assert.equal(caps.isAndroid, true);
@@ -1485,15 +1519,373 @@ async function runAllTests() {
     );
   }
 
-  console.log('\n✅ All Phase 1, Phase 2 & Phase 3 automated scenarios passed!');
+  // --------------------------------------------------------------------------
+  // Test Phase 4: Long Video (600s / 22 Questions), Segmented Offline Audio & Fail-Loud Audio
+  // --------------------------------------------------------------------------
+  {
+    assert.match(formatExportErrorMessage(new RangeError('Array buffer allocation failed')), /ذاكرة الجهاز/);
+    assert.match(formatExportErrorMessage(new Error('EncodingError: mux chunk invalid')), /ترميز الفيديو/);
+
+    // 4A: 600s+ (23 questions, 10+ minutes) with forced monolithic OOM limit -> segmented 60s mix + StreamTarget MP4
+    const m = createFreshMetrics();
+    installMockEnvironment(m, {
+      offlineRenderMaxSamples: 48000 * 90, // Any single OfflineAudioContext > 90s throws RangeError
+    });
+    const slides = buildQuizSlides(23); // ~612s (10+ minutes)
+    const timing = buildTiming(22, 2.0, 0.3);
+    const template = buildTemplate('9:16');
+    const audio: AudioSettings = { ...DEFAULT_AUDIO };
+    const ac = new AbortController();
+
+    const res = await exportQuizVideo(slides, template, timing, audio, () => {}, ac.signal, {
+      formatPreference: 'mp4',
+      resolutionPreference: '720p',
+      qualityTier: 'economy',
+      includeAudio: true,
+    });
+
+    assert.equal(res.extension, 'mp4');
+    assert.equal(res.engine, 'webcodecs');
+    assert.equal(res.fps, 24);
+    assert.equal(res.hasAudio, true, 'Long 10-min export must preserve audio via segmented mixdown');
+    assert.ok(res.durationSec >= 600, `Expected >=600s long video duration, got ${res.durationSec}`);
+    assert.ok(m.offlineContextsRendered >= 10, `Expected >=10 segmented offline audio chunks, got ${m.offlineContextsRendered}`);
+    assert.ok(res.blob.size > 50_000, '600s streamed MP4 blob should be substantial');
+
+    const head = await readBlobHead(res.blob, 12);
+    const boxType = String.fromCharCode(head[4], head[5], head[6], head[7]);
+    assert.equal(boxType, 'ftyp', 'Streamed long MP4 must start with valid ftyp box');
+    assert.equal(m.videoFramesCreated, m.videoFramesClosed);
+    assert.equal(m.audioDataCreated, m.audioDataClosed);
+    assert.equal(m.videoEncodersCreated, m.videoEncodersClosed);
+    assert.equal(m.audioEncodersCreated, m.audioEncodersClosed);
+    assert.equal(m.postCloseCalls, 0);
+    console.log(
+      `✓ Test Phase 4A: 600s+ (23 Questions, ${Math.round(res.durationSec)}s) Segmented Audio (${m.offlineContextsRendered} chunks) + Streamed MP4 (${res.blob.size} bytes, 0 leaks)`
+    );
+  }
+
+  {
+    // 4B: Fail-Loud Audio Guarantee — MediaRecorder fallback MUST reject when includeAudio=true & AudioContext stays suspended
+    await soundEngine.getContext().close().catch(() => undefined);
+    const m = createFreshMetrics();
+    installMockEnvironment(m, {
+      failWebCodecsOnConfigure: true,
+      audioContextState: 'suspended',
+      keepAudioContextSuspended: true,
+    });
+    const slides = buildQuizSlides(1);
+    const timing = buildTiming(0.5, 0.4, 0.1);
+    const template = buildTemplate('9:16');
+    const ac = new AbortController();
+
+    await assert.rejects(
+      () =>
+        exportQuizVideo(slides, template, timing, DEFAULT_AUDIO, () => {}, ac.signal, {
+          formatPreference: 'auto',
+          resolutionPreference: '720p',
+          qualityTier: 'economy',
+          includeAudio: true,
+        }),
+      /الصوت|تفعيل/
+    );
+    soundEngine.stopAllSfxAndVoice();
+    await soundEngine.getContext().close().catch(() => undefined);
+    assert.equal(m.mediaRecorderStoppedTracks, m.mediaRecorderTotalTracks);
+    assert.equal(m.domNodesAdded, m.domNodesRemoved);
+    console.log('✓ Test Phase 4B: Fail-Loud Audio Guarantee (never silently strips audio when AudioContext is blocked)');
+  }
+
+  // --------------------------------------------------------------------------
+  // Test Phase 5: PowerPoint (.pptx) Export with Embedded Audio & Auto-Play Timing
+  // --------------------------------------------------------------------------
+  {
+    const m = createFreshMetrics();
+    installMockEnvironment(m);
+    assert.equal(normalizeExportMime('', 'deck.PPTX'), PPTX_MIME_TYPE);
+    assert.equal(ensureMatchingFileName('quiz.mp4', PPTX_MIME_TYPE), 'quiz.pptx');
+
+    const slides = buildQuizSlides(3);
+    const timing = buildTiming(3, 1.5, 0.25);
+    const template: TemplateSettings = {
+      ...buildTemplate('9:16'),
+      showIntroHook: true,
+      introHookStyle: 'card',
+      introHookText: 'اختبر معلوماتك!',
+      showEndCard: true,
+      endCardText: 'شكراً للمتابعة',
+    };
+    const quizProject = normalizeLoadedProject({
+      id: 'pptx-quiz-test',
+      schemaVersion: 20,
+      name: 'اختبار البوربوينت',
+      slides,
+      template,
+      timing,
+      audio: { ...DEFAULT_AUDIO },
+      updatedAt: Date.now(),
+    });
+
+    const ac = new AbortController();
+    const res = await exportProjectToPptx(quizProject, () => {}, ac.signal, {
+      includeAudio: true,
+      resolutionPreference: '720p',
+    });
+
+    assert.equal(res.extension, 'pptx');
+    assert.equal(res.mimeType, PPTX_MIME_TYPE);
+    assert.equal(res.slideCount, 8); // 1 intro + 3*(question+answer) + 1 endCard
+    assert.equal(res.hasAudio, true);
+    assert.equal(res.audioSlideCount, 8);
+    assert.ok(res.blob.size > 20_000, 'PPTX archive with embedded WAVs should be substantial');
+
+    const zip = await JSZip.loadAsync(await res.blob.arrayBuffer());
+    const contentTypes = await zip.file('[Content_Types].xml')?.async('string');
+    assert.ok(contentTypes && contentTypes.includes('/ppt/slides/slide8.xml'));
+    const slide1Xml = await zip.file('ppt/slides/slide1.xml')?.async('string');
+    assert.ok(slide1Xml);
+    assert.match(slide1Xml, /<p:timing>/);
+    assert.match(slide1Xml, /playFrom\(0\)/);
+    assert.match(slide1Xml, /<p:cMediaNode/);
+    assert.match(slide1Xml, /advTm="\d+"/);
+    const slide1Rels = await zip.file('ppt/slides/_rels/slide1.xml.rels')?.async('string');
+    assert.ok(slide1Rels && slide1Rels.includes('audio_1.wav') && slide1Rels.includes('slide_1.jpg'));
+
+    const jpgBytes = await zip.file('ppt/media/slide_1.jpg')?.async('uint8array');
+    assert.ok(jpgBytes && jpgBytes[0] === 0xff && jpgBytes[1] === 0xd8, 'Slide visual must be JPEG');
+
+    const wavBytes = await zip.file('ppt/media/audio_1.wav')?.async('uint8array');
+    assert.ok(wavBytes && wavBytes.byteLength > 44);
+    assert.equal(String.fromCharCode(wavBytes[0], wavBytes[1], wavBytes[2], wavBytes[3]), 'RIFF');
+    assert.equal(String.fromCharCode(wavBytes[8], wavBytes[9], wavBytes[10], wavBytes[11]), 'WAVE');
+
+    // Also verify standalone slice encoder produces valid PCM WAV header
+    const directSlice = encodeAudioSliceToWavBytes(makeSampleBuffer(48000, 3, 2), 0.5, 2.0);
+    assert.ok(directSlice && directSlice.byteLength > 44);
+
+    // Story 3D PPTX export
+    const storyProj = createDefaultStoryProject('قصة بوربوينت 3D');
+    const storyRes = await exportProjectToPptx(storyProj, () => {}, ac.signal, {
+      includeAudio: true,
+      resolutionPreference: '720p',
+    });
+    assert.equal(storyRes.extension, 'pptx');
+    assert.equal(storyRes.hasAudio, true);
+    assert.ok(storyRes.slideCount >= 4);
+    const storyZip = await JSZip.loadAsync(await storyRes.blob.arrayBuffer());
+    assert.ok(storyZip.file('ppt/media/audio_1.wav'));
+
+    console.log(
+      `✓ Test Phase 5: PowerPoint (.pptx) w/ Embedded Audio & Auto-Play Timing (Quiz ${res.slideCount} slides, Story ${storyRes.slideCount} slides)`
+    );
+  }
+
+  // --------------------------------------------------------------------------
+  // Test Phase 6: Export Fixes, Multi-Question Selection & Multi-Project Merge
+  // --------------------------------------------------------------------------
+  {
+    // 6A: 1080p H.264 codec probing must reject Level 3.1 (..1f) and use Level 4.0+
+    const m6a = createFreshMetrics();
+    installMockEnvironment(m6a);
+    const plans1080 = await __exporterInternals.probeWebCodecsPlans(
+      ['mp4'],
+      {
+        width: 1080,
+        height: 1920,
+        fps: 30,
+        videoBitrate: 6_000_000,
+        label: '1080p',
+      },
+      null,
+      false
+    );
+    assert.ok(plans1080.length > 0, '1080p should yield valid MP4 WebCodecs plans');
+    for (const p of plans1080) {
+      const codecLower = p.videoConfig.codec.toLowerCase();
+      assert.ok(
+        !codecLower.endsWith('1f'),
+        `1080p H.264 codec must not use Level 3.1 (${p.videoConfig.codec})`
+      );
+    }
+
+    // 6B: MediaRecorder fallback recovers cleanly when prior AudioContext was closed
+    await soundEngine.getContext().close().catch(() => undefined);
+    const m6b = createFreshMetrics();
+    installMockEnvironment(m6b, {
+      failWebCodecsOnConfigure: true,
+      audioContextState: 'suspended',
+      keepAudioContextSuspended: false,
+    });
+    const mrSlides = buildQuizSlides(1);
+    const mrTiming = buildTiming(0.6, 0.5, 0.1);
+    const mrRes = await exportQuizVideo(
+      mrSlides,
+      buildTemplate('9:16'),
+      mrTiming,
+      { ...DEFAULT_AUDIO },
+      () => {},
+      new AbortController().signal,
+      {
+        formatPreference: 'auto',
+        resolutionPreference: '720p',
+        qualityTier: 'economy',
+        includeAudio: true,
+      }
+    );
+    assert.equal(mrRes.engine, 'mediarecorder');
+    assert.equal(mrRes.hasAudio, true, 'MediaRecorder fallback must schedule audio on activeAudioCtx');
+    assert.ok(m6b.oscillatorsStarted > 0, 'MediaRecorder fallback must actually trigger SFX on activeAudioCtx');
+    assert.equal(m6b.mediaRecorderStoppedTracks, m6b.mediaRecorderTotalTracks);
+    soundEngine.stopAllSfxAndVoice();
+    await soundEngine.getContext().close().catch(() => undefined);
+
+    // 6C: Long video adaptive mixdown (>180s) drops directly to 24000 Hz cleanly when 48kHz OOMs
+    const m6c = createFreshMetrics();
+    installMockEnvironment(m6c, {
+      // 62.5s window: 48kHz = 3.0M (OOM), 24kHz = 1.5M (fits cleanly!)
+      offlineRenderMaxSamples: 1_800_000,
+    });
+    const longSlides = buildQuizSlides(8); // ~210s
+    const longTiming = buildTiming(22, 2.0, 0.3);
+    const longTemplate = buildTemplate('9:16');
+    const longTimeline = computeProjectTimeline(longSlides, longTiming, DEFAULT_AUDIO, longTemplate);
+    const longTotalDur = longTimeline[longTimeline.length - 1].endTime;
+    assert.ok(longTotalDur > 180, `Expected >180s duration for 24kHz OOM fallback test, got ${longTotalDur}`);
+    const adaptiveRes = await soundEngine.renderOfflineExportMix(
+      longSlides,
+      longTemplate,
+      longTiming,
+      { ...DEFAULT_AUDIO },
+      48000
+    );
+    assert.ok(adaptiveRes, 'Adaptive mixdown must succeed at 24kHz fallback');
+    assert.equal(adaptiveRes!.buffer.sampleRate, 24000, 'Long video OOM fallback must drop directly to 24000 Hz');
+
+    // 6D: Multi-question subset selection (2 or 3 slides) -> MP4 + PPTX
+    const m6d = createFreshMetrics();
+    installMockEnvironment(m6d);
+    const all6 = buildQuizSlides(6).map((s, idx) =>
+      idx === 4 ? { ...s, disabled: true } : s
+    );
+    const defaultPair = resolveDefaultSelectedSlideIndices(all6);
+    assert.deepEqual(defaultPair, [0, 1]);
+    const picked3 = resolveSelectedSlides(all6, [4, 1, 3]);
+    assert.equal(picked3.length, 3);
+    assert.equal(picked3[2].disabled, false, 'Explicitly checked slide must be enabled for export');
+    const effTemplate = buildEffectiveSelectionTemplate(
+      {
+        ...buildTemplate('9:16'),
+        showIntroHook: true,
+        showEndCard: true,
+      },
+      false
+    );
+    assert.equal(effTemplate.showIntroHook, false);
+    assert.equal(effTemplate.showEndCard, false);
+
+    const subTiming = buildTiming(1.0, 1.0, 0.2);
+    const subVideo = await exportQuizVideo(
+      picked3,
+      effTemplate,
+      subTiming,
+      { ...DEFAULT_AUDIO },
+      () => {},
+      new AbortController().signal,
+      { formatPreference: 'mp4', resolutionPreference: '720p', qualityTier: 'economy', includeAudio: true }
+    );
+    assert.equal(subVideo.extension, 'mp4');
+    assert.equal(subVideo.hasAudio, true);
+
+    const subProject = normalizeLoadedProject({
+      id: 'subset-proj',
+      schemaVersion: 20,
+      name: 'اختبار مجموعة أسئلة',
+      slides: picked3,
+      template: effTemplate,
+      timing: subTiming,
+      audio: { ...DEFAULT_AUDIO },
+      updatedAt: Date.now(),
+    });
+    const subPptx = await exportProjectToPptx(
+      subProject,
+      () => {},
+      new AbortController().signal,
+      { includeAudio: true, resolutionPreference: '720p' }
+    );
+    assert.equal(subPptx.slideCount, 6, '3 selected questions without intro/end must create 6 PPTX slides');
+
+    // 6E: Combined Multi-Project Merge (2 Quiz + 1 Story skipped) -> MP4 + PPTX
+    const projA = normalizeLoadedProject({
+      id: 'merge-a',
+      schemaVersion: 20,
+      name: 'الجولة الأولى',
+      slides: buildQuizSlides(2),
+      template: buildTemplate('9:16'),
+      timing: buildTiming(1.0, 1.0, 0.2),
+      audio: { ...DEFAULT_AUDIO },
+      updatedAt: Date.now(),
+    });
+    const projB = normalizeLoadedProject({
+      id: 'merge-b',
+      schemaVersion: 20,
+      name: 'الجولة الثانية',
+      slides: buildQuizSlides(2),
+      template: buildTemplate('9:16'),
+      timing: buildTiming(1.0, 1.0, 0.2),
+      audio: { ...DEFAULT_AUDIO },
+      updatedAt: Date.now(),
+    });
+    const storyProj = createDefaultStoryProject('قصة جانبية');
+
+    const { mergedProject, includedProjectCount, skippedStoryCount } =
+      mergeQuizProjectsForCombinedExport([projA, storyProj, projB], {
+        title: 'التحدي الشامل',
+        includeRoundDividers: true,
+      });
+    assert.equal(includedProjectCount, 2);
+    assert.equal(skippedStoryCount, 1);
+    assert.equal(mergedProject.name, 'التحدي الشامل');
+    assert.equal(mergedProject.slides.length, 6, '2 projects * (1 divider + 2 slides) = 6 slides');
+
+    const mergedMp4 = await exportQuizVideo(
+      mergedProject.slides,
+      mergedProject.template,
+      mergedProject.timing,
+      mergedProject.audio,
+      () => {},
+      new AbortController().signal,
+      { formatPreference: 'mp4', resolutionPreference: '720p', qualityTier: 'economy', includeAudio: true }
+    );
+    assert.equal(mergedMp4.extension, 'mp4');
+    assert.equal(mergedMp4.hasAudio, true);
+
+    const mergedPptx = await exportProjectToPptx(
+      mergedProject,
+      () => {},
+      new AbortController().signal,
+      { includeAudio: true, resolutionPreference: '720p' }
+    );
+    assert.equal(mergedPptx.extension, 'pptx');
+    assert.equal(mergedPptx.hasAudio, true);
+    assert.ok(mergedPptx.slideCount >= 10);
+
+    soundEngine.stopAllSfxAndVoice();
+    await soundEngine.getContext().close().catch(() => undefined);
+
+    console.log(
+      `✓ Test Phase 6: Export Hardening Fixes (1080p L4.0, MediaRecorder audio recovery, 24kHz OOM fallback) + Multi-Question (${subPptx.slideCount} PPTX slides) & Merged Projects (${mergedProject.slides.length} scenes)`
+    );
+  }
+
+  console.log('\n✅ All Phase 1, Phase 2, Phase 3, Phase 4, Phase 5 & Phase 6 automated scenarios passed!');
 }
 
 if (typeof process !== 'undefined' && process.env?.VITEST) {
   const { describe, it } = await import('vitest');
   describe('Export Hardening & Story Studio 3D Pipeline', () => {
-    it('passes all WebCodecs, MediaRecorder fallback, session lock, and Story 3D MP4 scenarios', async () => {
+    it('passes all WebCodecs, MediaRecorder fallback, long-video, session lock, and Story 3D MP4 scenarios', async () => {
       await runAllTests();
-    }, 60_000);
+    }, 120_000);
   });
 } else {
   runAllTests()
