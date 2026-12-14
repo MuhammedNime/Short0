@@ -1452,6 +1452,19 @@ export function normalizeLoadedProject(
     optionsCenterGap: sanitizeNumber(mergedTemplate.optionsCenterGap, 24),
     explanationBgColor: mergedTemplate.explanationBgColor ?? '',
     explanationTextColor: mergedTemplate.explanationTextColor || '#FFFFFF',
+    explanationX:
+      typeof mergedTemplate.explanationX === 'number' && Number.isFinite(mergedTemplate.explanationX)
+        ? Math.max(5, Math.min(95, mergedTemplate.explanationX))
+        : undefined,
+    explanationY:
+      typeof mergedTemplate.explanationY === 'number' && Number.isFinite(mergedTemplate.explanationY)
+        ? Math.max(5, Math.min(95, mergedTemplate.explanationY))
+        : undefined,
+    explanationWidth:
+      typeof mergedTemplate.explanationWidth === 'number' &&
+      Number.isFinite(mergedTemplate.explanationWidth)
+        ? Math.max(30, Math.min(98, mergedTemplate.explanationWidth))
+        : undefined,
     explanationOffsetY: sanitizeNumber(mergedTemplate.explanationOffsetY, 0),
     explanationDuration: Math.max(0, Math.min(12, sanitizeNumber(mergedTemplate.explanationDuration, 0))),
     explanationFontFamily:
@@ -1502,7 +1515,9 @@ export function normalizeLoadedProject(
     bgFilterTarget: mergedTemplate.bgFilterTarget === 'all' ? 'all' : 'background',
     revealConfetti: mergedTemplate.revealConfetti ?? false,
     revealShockwave: mergedTemplate.revealShockwave ?? false,
-    highlightSpokenOption: mergedTemplate.highlightSpokenOption ?? false,
+    highlightSpokenOption: mergedTemplate.highlightSpokenOption ?? true,
+    spokenOptionColor:
+      typeof mergedTemplate.spokenOptionColor === 'string' ? mergedTemplate.spokenOptionColor : '',
     showIntroHook: mergedTemplate.showIntroHook ?? false,
     introHookStyle:
       mergedTemplate.introHookStyle === 'channelBumper' ||
@@ -1577,15 +1592,16 @@ export function normalizeLoadedProject(
     presenterPlacement:
       mergedTemplate.presenterPlacement === 'bottomCenter' ||
       mergedTemplate.presenterPlacement === 'cornerBottomLeft' ||
+      mergedTemplate.presenterPlacement === 'cornerBottomRight' ||
       mergedTemplate.presenterPlacement === 'topRight' ||
       mergedTemplate.presenterPlacement === 'topLeft' ||
       mergedTemplate.presenterPlacement === 'sideStage' ||
       mergedTemplate.presenterPlacement === 'floating'
         ? mergedTemplate.presenterPlacement
-        : 'cornerBottomRight',
+        : 'bottomCenter',
     presenterScale: Math.max(50, Math.min(180, sanitizeNumber(mergedTemplate.presenterScale, 100))),
-    presenterX: Math.max(5, Math.min(95, sanitizeNumber(mergedTemplate.presenterX, 84))),
-    presenterY: Math.max(5, Math.min(95, sanitizeNumber(mergedTemplate.presenterY, 79))),
+    presenterX: Math.max(5, Math.min(95, sanitizeNumber(mergedTemplate.presenterX, 50))),
+    presenterY: Math.max(5, Math.min(95, sanitizeNumber(mergedTemplate.presenterY, 80))),
     presenterFrameShape:
       mergedTemplate.presenterFrameShape === 'cutout' ||
       mergedTemplate.presenterFrameShape === 'circleCam'
@@ -1780,13 +1796,14 @@ export function normalizeLoadedProject(
             placement:
               mergedTemplate.aiPresenter.placement === 'bottomCenter' ||
               mergedTemplate.aiPresenter.placement === 'cornerBottomLeft' ||
+              mergedTemplate.aiPresenter.placement === 'cornerBottomRight' ||
               mergedTemplate.aiPresenter.placement === 'topRight' ||
               mergedTemplate.aiPresenter.placement === 'topLeft' ||
               mergedTemplate.aiPresenter.placement === 'sideStage' ||
               mergedTemplate.aiPresenter.placement === 'floating'
                 ? mergedTemplate.aiPresenter.placement
-                : 'cornerBottomRight',
-            x: Math.max(4, Math.min(96, sanitizeNumber(mergedTemplate.aiPresenter.x, 82))),
+                : 'bottomCenter',
+            x: Math.max(4, Math.min(96, sanitizeNumber(mergedTemplate.aiPresenter.x, 50))),
             y: Math.max(4, Math.min(96, sanitizeNumber(mergedTemplate.aiPresenter.y, 78))),
             scale: Math.max(40, Math.min(220, sanitizeNumber(mergedTemplate.aiPresenter.scale, 100))),
             frameShape:

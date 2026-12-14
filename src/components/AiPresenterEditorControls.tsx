@@ -7,6 +7,7 @@ import {
   UserCheck,
   Volume2,
 } from 'lucide-react';
+import { getAiPresenterEffectivePct } from '../canvas/presenterRenderer';
 import { readFileAsDataUrl } from '../storage/projectStore';
 import {
   AiPresenterBgMode,
@@ -110,11 +111,17 @@ export const AiPresenterEditorControls: React.FC<AiPresenterEditorControlsProps>
         <label className="flex flex-col gap-1">
           <span className="text-[11px] text-[var(--pmuted)] font-semibold">الموضع على الشاشة</span>
           <select
-            value={aiPresenter.placement}
-            onChange={(e) => patch({ placement: e.target.value as PresenterPlacement })}
+            value={aiPresenter.placement || 'bottomCenter'}
+            onChange={(e) => {
+              const nextPlacement = e.target.value as PresenterPlacement;
+              patch({
+                placement: nextPlacement,
+                ...(nextPlacement === 'bottomCenter' ? { x: 50 } : {}),
+              });
+            }}
             className="px-2.5 py-2 rounded-lg bg-[var(--panel)] border border-[var(--pline)] text-xs text-[var(--ptxt)] focus:border-[#00B050] focus:outline-none"
           >
-            <option value="bottomCenter">أسفل الوسط (ثابت أسفل الشاشة)</option>
+            <option value="bottomCenter">أسفل الوسط (بالنص)</option>
             <option value="cornerBottomRight">أسفل اليمين</option>
             <option value="cornerBottomLeft">أسفل اليسار</option>
             <option value="topRight">أعلى اليمين</option>
@@ -201,38 +208,57 @@ export const AiPresenterEditorControls: React.FC<AiPresenterEditorControlsProps>
         />
       </label>
 
-      {aiPresenter.placement === 'floating' && (
-        <div className="grid grid-cols-2 gap-2">
-          <label className="flex flex-col gap-1">
-            <div className="flex justify-between text-[10px] text-[var(--ptxt)]">
-              <span>X أفقياً</span>
-              <span className="font-mono-nums">{Math.round(aiPresenter.x)}%</span>
+      {(() => {
+        const effPct = getAiPresenterEffectivePct(aiPresenter);
+        return (
+          <div className="flex flex-col gap-2 p-2 rounded-lg bg-[var(--panel)] border border-[var(--pline)]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] font-bold text-[var(--ptxt)]">موضع الراوي (X / Y)</span>
+              <button
+                type="button"
+                onClick={() => patch({ placement: 'bottomCenter', x: 50, y: 78 })}
+                className="px-2 py-0.5 rounded bg-[#00B050]/15 border border-[#00B050]/45 text-[10px] font-extrabold text-[#00B050] dark:text-[#6ee7b7] cursor-pointer"
+              >
+                توسيط بالنص (50%) ⌖
+              </button>
             </div>
-            <input
-              type="range"
-              min={5}
-              max={95}
-              step={1}
-              value={aiPresenter.x}
-              onChange={(e) => patch({ x: parseFloat(e.target.value) }, false)}
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            <div className="flex justify-between text-[10px] text-[var(--ptxt)]">
-              <span>Y عمودياً</span>
-              <span className="font-mono-nums">{Math.round(aiPresenter.y)}%</span>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex flex-col gap-1">
+                <div className="flex justify-between text-[10px] text-[var(--ptxt)]">
+                  <span>X أفقياً</span>
+                  <span className="font-mono-nums">{Math.round(effPct.x)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={95}
+                  step={1}
+                  value={effPct.x}
+                  onChange={(e) =>
+                    patch({ placement: 'floating', x: parseFloat(e.target.value), y: effPct.y }, false)
+                  }
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <div className="flex justify-between text-[10px] text-[var(--ptxt)]">
+                  <span>Y عمودياً</span>
+                  <span className="font-mono-nums">{Math.round(effPct.y)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={5}
+                  max={95}
+                  step={1}
+                  value={effPct.y}
+                  onChange={(e) =>
+                    patch({ placement: 'floating', x: effPct.x, y: parseFloat(e.target.value) }, false)
+                  }
+                />
+              </label>
             </div>
-            <input
-              type="range"
-              min={5}
-              max={95}
-              step={1}
-              value={aiPresenter.y}
-              onChange={(e) => patch({ y: parseFloat(e.target.value) }, false)}
-            />
-          </label>
-        </div>
-      )}
+          </div>
+        );
+      })()}
 
       {/* Frame Shape & Background */}
       <div className="flex flex-col gap-1.5">

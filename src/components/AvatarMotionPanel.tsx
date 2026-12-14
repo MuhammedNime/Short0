@@ -20,6 +20,7 @@ import {
   FEATURED_CLAWATAR_ANIMATIONS,
   fetchVerifiedClawatarAnimations,
 } from '../clawatar/catalog';
+import { getSlidePresenterEffectivePct } from '../canvas/presenterRenderer';
 import {
   AvatarAutoBehaviors,
   AvatarManualStateId,
@@ -29,6 +30,7 @@ import {
   ClawatarExpression,
   DEFAULT_AVATAR_AUTO_BEHAVIORS,
   PresenterLipSyncMode,
+  PresenterPlacement,
   PresenterPoseId,
   TemplateSettings,
 } from '../types/quiz';
@@ -214,12 +216,16 @@ export const AvatarMotionPanel: React.FC<AvatarMotionPanelProps> = ({
 
   const enableAllAutoBehaviors = () => {
     triggerHaptic('success');
+    const shouldCenterLegacy =
+      !template.presenterPlacement ||
+      (template.presenterPlacement === 'cornerBottomRight' && (template.presenterX ?? 84) === 84);
     patch({
       presenterEnabled: true,
       avatarMotionMode: 'manualThenAuto',
       avatarAutoBehaviors: { ...DEFAULT_AVATAR_AUTO_BEHAVIORS },
       presenterLipSyncMode: 'audioAndReading',
       presenterContinuousTalk: true,
+      ...(shouldCenterLegacy ? { presenterPlacement: 'bottomCenter', presenterX: 50 } : {}),
       presenterTalkIntensity: Math.max(75, template.presenterTalkIntensity ?? 75),
       presenterExpressiveness: Math.max(105, template.presenterExpressiveness ?? 105),
       clawatarDefaultAction: 'auto',
@@ -279,7 +285,18 @@ export const AvatarMotionPanel: React.FC<AvatarMotionPanelProps> = ({
 
           <button
             type="button"
-            onClick={() => patch({ presenterEnabled: !isEnabled })}
+            onClick={() => {
+              const nextEnabled = !isEnabled;
+              const shouldCenterLegacy =
+                nextEnabled &&
+                (!template.presenterPlacement ||
+                  (template.presenterPlacement === 'cornerBottomRight' &&
+                    (template.presenterX ?? 84) === 84));
+              patch({
+                presenterEnabled: nextEnabled,
+                ...(shouldCenterLegacy ? { presenterPlacement: 'bottomCenter', presenterX: 50 } : {}),
+              });
+            }}
             className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
               isEnabled
                 ? 'bg-[#00B050]/18 border-[#00B050] text-[#00B050] dark:text-[#6ee7b7]'
@@ -622,12 +639,20 @@ export const AvatarMotionPanel: React.FC<AvatarMotionPanelProps> = ({
               <button
                 key={lm.id}
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  const shouldCenterLegacy =
+                    lm.id === 'audioAndReading' &&
+                    (!template.presenterPlacement ||
+                      (template.presenterPlacement === 'cornerBottomRight' &&
+                        (template.presenterX ?? 84) === 84));
                   patch({
                     presenterLipSyncMode: lm.id,
                     presenterContinuousTalk: lm.id === 'audioAndReading',
-                  })
-                }
+                    ...(shouldCenterLegacy
+                      ? { presenterPlacement: 'bottomCenter', presenterX: 50 }
+                      : {}),
+                  });
+                }}
                 className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
                   activeLipMode === lm.id
                     ? 'bg-[#00B050]/18 border-[#00B050] text-[#00B050] dark:text-[#6ee7b7]'
@@ -638,6 +663,115 @@ export const AvatarMotionPanel: React.FC<AvatarMotionPanelProps> = ({
               </button>
             ))}
           </div>
+
+          {(() => {
+            const effPct = getSlidePresenterEffectivePct(template);
+            return (
+              <div className="p-2 rounded-lg bg-[var(--card)] border border-[var(--pline)] flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-[var(--ptxt)]">
+                    موضع الصندوق والشخصية على الشاشة
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patch({
+                        presenterPlacement: 'bottomCenter',
+                        presenterX: 50,
+                        presenterY: 80,
+                      })
+                    }
+                    className="px-2 py-0.5 rounded-md bg-[#00B050]/15 border border-[#00B050]/45 text-[10px] font-extrabold text-[#00B050] dark:text-[#6ee7b7] cursor-pointer"
+                  >
+                    توسيط بالنص (50%) ⌖
+                  </button>
+                </div>
+                <select
+                  value={template.presenterPlacement || 'bottomCenter'}
+                  onChange={(e) => {
+                    const nextPlacement = e.target.value as PresenterPlacement;
+                    patch({
+                      presenterPlacement: nextPlacement,
+                      ...(nextPlacement === 'bottomCenter' ? { presenterX: 50 } : {}),
+                    });
+                  }}
+                  className="px-2 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--pline)] text-[11px] font-bold text-[var(--ptxt)]"
+                >
+                  <option value="bottomCenter">أسفل الوسط (بالنص)</option>
+                  <option value="cornerBottomLeft">أسفل اليسار</option>
+                  <option value="cornerBottomRight">أسفل اليمين</option>
+                  <option value="topLeft">أعلى اليسار</option>
+                  <option value="topRight">أعلى اليمين</option>
+                  <option value="sideStage">جانبي</option>
+                  <option value="floating">موضع حر (تحكم X / Y)</option>
+                </select>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="flex flex-col gap-1">
+                    <div className="flex justify-between text-[10px] text-[var(--ptxt)]">
+                      <span>أفقياً (X)</span>
+                      <span className="font-mono-nums">{Math.round(effPct.x)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={6}
+                      max={94}
+                      step={1}
+                      value={effPct.x}
+                      onChange={(e) =>
+                        patch(
+                          {
+                            presenterPlacement: 'floating',
+                            presenterX: parseFloat(e.target.value),
+                            presenterY: effPct.y,
+                          },
+                          false
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1">
+                    <div className="flex justify-between text-[10px] text-[var(--ptxt)]">
+                      <span>عمودياً (Y)</span>
+                      <span className="font-mono-nums">{Math.round(effPct.y)}%</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={8}
+                      max={94}
+                      step={1}
+                      value={effPct.y}
+                      onChange={(e) =>
+                        patch(
+                          {
+                            presenterPlacement: 'floating',
+                            presenterX: effPct.x,
+                            presenterY: parseFloat(e.target.value),
+                          },
+                          false
+                        )
+                      }
+                    />
+                  </label>
+                </div>
+                <label className="flex flex-col gap-1">
+                  <div className="flex justify-between text-[10px] text-[var(--ptxt)]">
+                    <span>حجم الصندوق</span>
+                    <span className="font-mono-nums">{Math.round(template.presenterScale ?? 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={60}
+                    max={155}
+                    step={5}
+                    value={template.presenterScale ?? 100}
+                    onChange={(e) =>
+                      patch({ presenterScale: parseInt(e.target.value, 10) }, false)
+                    }
+                  />
+                </label>
+              </div>
+            );
+          })()}
 
           <label className="flex flex-col gap-1">
             <div className="flex justify-between text-[11px] text-[var(--ptxt)]">

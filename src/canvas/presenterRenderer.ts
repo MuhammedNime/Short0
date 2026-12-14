@@ -2525,9 +2525,10 @@ export function resolveSlidePresenterRect(
   H: number
 ): PresenterStageRect {
   const isWide = template.aspectRatio === '16:9';
+  const isTvSidebar = isWide && template.wideLayoutMode === 'tvSidebar';
   const scale = Math.max(0.5, Math.min(1.8, (template.presenterScale ?? 100) / 100));
   const shape: PresenterFrameShape = template.presenterFrameShape || 'broadcastCard';
-  const placement: PresenterPlacement = template.presenterPlacement || 'cornerBottomRight';
+  const placement: PresenterPlacement = template.presenterPlacement || 'bottomCenter';
 
   const baseW = isWide
     ? shape === 'circleCam'
@@ -2541,14 +2542,18 @@ export function resolveSlidePresenterRect(
   const w = baseW * scale;
   const h = baseH * scale;
 
-  let centerX = W * 0.84;
-  let centerY = H * 0.78;
+  const wideStageLeft = 386;
+  const wideStageRight = W - 48;
+  const wideStageCenterX = (wideStageLeft + wideStageRight) / 2;
+
+  let centerX = isTvSidebar ? wideStageCenterX : W / 2;
+  let centerY = H - h / 2 - (isWide ? 22 : 34);
 
   if (placement === 'floating') {
-    centerX = ((template.presenterX ?? 84) / 100) * W;
-    centerY = ((template.presenterY ?? 79) / 100) * H;
+    centerX = ((template.presenterX ?? 50) / 100) * W;
+    centerY = ((template.presenterY ?? 80) / 100) * H;
   } else if (placement === 'bottomCenter') {
-    centerX = W / 2;
+    centerX = isTvSidebar ? wideStageCenterX : W / 2;
     centerY = H - h / 2 - (isWide ? 22 : 34);
   } else if (placement === 'cornerBottomRight') {
     centerX = W - w / 2 - (isWide ? 34 : 26);
@@ -2567,7 +2572,8 @@ export function resolveSlidePresenterRect(
     centerY = isWide ? H * 0.56 : H * 0.44;
   }
 
-  centerX = Math.max(w / 2 + 10, Math.min(W - w / 2 - 10, centerX));
+  const minCenterX = isTvSidebar && placement === 'bottomCenter' ? wideStageLeft + w / 2 : w / 2 + 10;
+  centerX = Math.max(minCenterX, Math.min(W - w / 2 - 10, centerX));
   centerY = Math.max(h / 2 + 10, Math.min(H - h / 2 - 10, centerY));
 
   return {
@@ -2575,6 +2581,22 @@ export function resolveSlidePresenterRect(
     y: centerY - h / 2,
     w,
     h,
+  };
+}
+
+export function getSlidePresenterEffectivePct(template: TemplateSettings): { x: number; y: number } {
+  if (template.presenterPlacement === 'floating') {
+    return {
+      x: Math.round((template.presenterX ?? 50) * 10) / 10,
+      y: Math.round((template.presenterY ?? 80) * 10) / 10,
+    };
+  }
+  const W = template.aspectRatio === '16:9' ? 1920 : 1080;
+  const H = template.aspectRatio === '16:9' ? 1080 : template.aspectRatio === '1:1' ? 1080 : 1920;
+  const rect = resolveSlidePresenterRect(template, W, H);
+  return {
+    x: Math.round(((rect.x + rect.w / 2) / W) * 1000) / 10,
+    y: Math.round(((rect.y + rect.h / 2) / H) * 1000) / 10,
   };
 }
 
@@ -3410,13 +3432,15 @@ export function resolveAiPresenterRect(
   ai: AiPresenterOverlay,
   W: number,
   H: number,
-  aspectRatio?: VideoAspectRatio
+  aspectRatio?: VideoAspectRatio,
+  wideLayoutMode?: 'centered' | 'tvSidebar'
 ): PresenterStageRect {
   const isWide = aspectRatio === '16:9';
   const isSquare = aspectRatio === '1:1';
+  const isTvSidebar = isWide && wideLayoutMode === 'tvSidebar';
   const scale = Math.max(0.4, Math.min(2.2, (ai.scale ?? 100) / 100));
   const shape: PresenterFrameShape = ai.frameShape || 'cutout';
-  const placement: PresenterPlacement = ai.placement || 'cornerBottomRight';
+  const placement: PresenterPlacement = ai.placement || 'bottomCenter';
 
   const media = getCachedAiPresenterMedia(ai.mediaKey);
   const vidAspect =
@@ -3441,14 +3465,16 @@ export function resolveAiPresenterRect(
   const w = baseW * scale;
   const h = baseH * scale;
 
-  let centerX = W * 0.82;
-  let centerY = H * 0.78;
+  const wideStageCenterX = isTvSidebar ? (386 + (W - 48)) / 2 : W / 2;
+
+  let centerX = isTvSidebar ? wideStageCenterX : W / 2;
+  let centerY = H - h / 2 - (isWide ? 20 : 32);
 
   if (placement === 'floating') {
-    centerX = ((ai.x ?? 82) / 100) * W;
+    centerX = ((ai.x ?? 50) / 100) * W;
     centerY = ((ai.y ?? 78) / 100) * H;
   } else if (placement === 'bottomCenter') {
-    centerX = W / 2;
+    centerX = isTvSidebar ? wideStageCenterX : W / 2;
     centerY = H - h / 2 - (isWide ? 20 : 32);
   } else if (placement === 'cornerBottomRight') {
     centerX = W - w / 2 - (isWide ? 32 : 24);
@@ -3475,6 +3501,26 @@ export function resolveAiPresenterRect(
     y: centerY - h / 2,
     w,
     h,
+  };
+}
+
+export function getAiPresenterEffectivePct(
+  ai: AiPresenterOverlay,
+  aspectRatio?: VideoAspectRatio,
+  wideLayoutMode?: 'centered' | 'tvSidebar'
+): { x: number; y: number } {
+  if (ai.placement === 'floating') {
+    return {
+      x: Math.round((ai.x ?? 50) * 10) / 10,
+      y: Math.round((ai.y ?? 78) * 10) / 10,
+    };
+  }
+  const W = aspectRatio === '16:9' ? 1920 : 1080;
+  const H = aspectRatio === '16:9' ? 1080 : aspectRatio === '1:1' ? 1080 : 1920;
+  const rect = resolveAiPresenterRect(ai, W, H, aspectRatio, wideLayoutMode);
+  return {
+    x: Math.round(((rect.x + rect.w / 2) / W) * 1000) / 10,
+    y: Math.round(((rect.y + rect.h / 2) / H) * 1000) / 10,
   };
 }
 

@@ -39,6 +39,7 @@ import {
   X,
 } from 'lucide-react';
 import { BUILTIN_SFX_OPTIONS, soundEngine } from '../audio/soundEngine';
+import { getSlidePresenterEffectivePct } from '../canvas/presenterRenderer';
 import { AiVoiceName, generateAiViralHooks, generateSingleTtsClip } from '../services/aiClient';
 import { deleteCloudPreset, pushSinglePresetToCloud } from '../services/firebaseClient';
 import {
@@ -4244,19 +4245,62 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
           </label>
         </div>
 
-        <label className="flex items-center gap-2 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={Boolean(template.highlightSpokenOption)}
-            onChange={(e) => patch({ highlightSpokenOption: e.target.checked })}
-            className="w-4 h-4 accent-[#00B050] rounded cursor-pointer"
-          />
-          <span className="text-xs text-[var(--ptxt)]">
-            تمييز وتوهج كل خيار أثناء قراءته صوتياً ✨
-          </span>
-        </label>
+        <div className="flex flex-col gap-2 p-2.5 rounded-xl bg-[var(--surface)] border border-[var(--pline)]">
+          <label className="flex items-center justify-between gap-2 cursor-pointer">
+            <span className="text-xs font-bold text-[var(--ptxt)]">
+              تلوين وتمييز كل خيار أثناء قراءته صوتياً ✨
+            </span>
+            <input
+              type="checkbox"
+              checked={template.highlightSpokenOption !== false}
+              onChange={(e) => patch({ highlightSpokenOption: e.target.checked })}
+              className="w-4 h-4 accent-[#00B050] rounded cursor-pointer"
+            />
+          </label>
+          {template.highlightSpokenOption !== false && (
+            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[var(--pline)]">
+              <span className="text-[11px] text-[var(--pmuted)]">لون الخيار أثناء القراءة</span>
+              <div className="flex items-center gap-1.5">
+                {['#D97706', '#0284C7', '#7C3AED', '#DB2777', '#059669'].map((hex) => {
+                  const selected =
+                    ((template.spokenOptionColor || '').trim() || '#D97706').toUpperCase() === hex;
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => patch({ spokenOptionColor: hex })}
+                      title={hex}
+                      className={`w-5 h-5 rounded-full border transition-transform cursor-pointer ${
+                        selected
+                          ? 'border-white scale-110 ring-2 ring-[#00B050]'
+                          : 'border-[var(--pline)] hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  );
+                })}
+                <input
+                  type="color"
+                  value={template.spokenOptionColor?.trim() || '#D97706'}
+                  onChange={(e) => patch({ spokenOptionColor: e.target.value }, false)}
+                  title="لون مخصص للخيار المقروء"
+                  className="w-6 h-6 rounded bg-transparent border-0 cursor-pointer"
+                />
+                {template.spokenOptionColor && (
+                  <button
+                    type="button"
+                    onClick={() => patch({ spokenOptionColor: '' })}
+                    className="text-[10px] text-[var(--pmuted)] hover:text-[#00B050] cursor-pointer"
+                  >
+                    تلقائي
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
-        {/* Explanation Box Setting (Previously missing UI!) */}
+        {/* Explanation Box Setting */}
         <div className="flex flex-col gap-2 p-3 rounded-xl bg-[var(--surface)] border border-[var(--pline)]">
           <label className="flex items-center justify-between gap-2 cursor-pointer">
             <span className="text-xs font-bold text-[var(--ptxt)]">
@@ -4270,7 +4314,7 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
             />
           </label>
           {template.showExplanationOnReveal && (
-            <div className="flex flex-col gap-2 pt-1.5 border-t border-[var(--pline)]">
+            <div className="flex flex-col gap-2.5 pt-1.5 border-t border-[var(--pline)]">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] text-[var(--pmuted)]">ألوان التوضيح (خلفية / نص)</span>
                 <div className="flex items-center gap-1.5">
@@ -4299,9 +4343,105 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
                   )}
                 </div>
               </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <label className="flex flex-col gap-1">
+                  <div className="flex justify-between text-[10.5px] text-[var(--ptxt)]">
+                    <span>أفقي X</span>
+                    <span className="font-mono-nums">
+                      {Math.round(template.explanationX ?? template.optionsX ?? 50)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={95}
+                    step={1}
+                    value={template.explanationX ?? template.optionsX ?? 50}
+                    onChange={(e) =>
+                      patch({ explanationX: parseFloat(e.target.value) }, false)
+                    }
+                    className="w-full accent-[#00B050]"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <div className="flex justify-between text-[10.5px] text-[var(--ptxt)]">
+                    <span>عمودي Y</span>
+                    <span className="font-mono-nums">
+                      {typeof template.explanationY === 'number'
+                        ? `${Math.round(template.explanationY)}%`
+                        : 'تلقائي'}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={5}
+                    max={95}
+                    step={1}
+                    value={template.explanationY ?? 78}
+                    onChange={(e) =>
+                      patch(
+                        {
+                          explanationY: parseFloat(e.target.value),
+                          explanationOffsetY: 0,
+                        },
+                        false
+                      )
+                    }
+                    className="w-full accent-[#00B050]"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <div className="flex justify-between text-[10.5px] text-[var(--ptxt)]">
+                    <span>العرض</span>
+                    <span className="font-mono-nums">
+                      {Math.round(template.explanationWidth ?? template.optionsWidth)}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={30}
+                    max={98}
+                    step={1}
+                    value={template.explanationWidth ?? template.optionsWidth}
+                    onChange={(e) =>
+                      patch({ explanationWidth: parseFloat(e.target.value) }, false)
+                    }
+                    className="w-full accent-[#00B050]"
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10.5px] text-[var(--pmuted)]">
+                  اسحب البطاقة مباشرة على الشاشة عند تفعيل «تحريك حر».
+                </span>
+                {(template.explanationX !== undefined ||
+                  template.explanationY !== undefined ||
+                  template.explanationWidth !== undefined ||
+                  (template.explanationOffsetY ?? 0) !== 0) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      patch({
+                        explanationX: undefined,
+                        explanationY: undefined,
+                        explanationWidth: undefined,
+                        explanationOffsetY: 0,
+                      })
+                    }
+                    className="px-2 py-0.5 rounded bg-[var(--panel)] border border-[var(--pline)] hover:border-[#00B050] text-[10px] font-bold text-[#00B050] shrink-0 cursor-pointer"
+                  >
+                    إرجاع أسفل الخيارات تلقائياً
+                  </button>
+                )}
+              </div>
+
               <label className="flex flex-col gap-1">
                 <div className="flex justify-between text-[11px] text-[var(--ptxt)]">
-                  <span>إزاحة بطاقة الدليل والمعلومة عمودياً</span>
+                  <span>إزاحة إضافية عمودياً</span>
                   <span className="font-mono-nums">{template.explanationOffsetY ?? 0}px</span>
                 </div>
                 <input
@@ -6158,8 +6298,16 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
                 checked={Boolean(template.presenterEnabled)}
                 onChange={(e) => {
                   const enabled = e.target.checked;
+                  const shouldCenterLegacy =
+                    enabled &&
+                    (!template.presenterPlacement ||
+                      (template.presenterPlacement === 'cornerBottomRight' &&
+                        (template.presenterX ?? 84) === 84));
                   patch({
                     presenterEnabled: enabled,
+                    ...(shouldCenterLegacy
+                      ? { presenterPlacement: 'bottomCenter', presenterX: 50 }
+                      : {}),
                     ...(enabled && template.aiPresenter?.enabled
                       ? { aiPresenter: { ...template.aiPresenter, enabled: false } }
                       : {}),
@@ -6236,9 +6384,16 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
                         presenterPhotoInputRef.current?.click();
                         return;
                       }
+                      const shouldCenterLegacy =
+                        !template.presenterPlacement ||
+                        (template.presenterPlacement === 'cornerBottomRight' &&
+                          (template.presenterX ?? 84) === 84);
                       patch({
                         presenterEnabled: true,
                         presenterStyle: ch.id,
+                        ...(shouldCenterLegacy
+                          ? { presenterPlacement: 'bottomCenter', presenterX: 50 }
+                          : {}),
                         ...(template.aiPresenter?.enabled
                           ? { aiPresenter: { ...template.aiPresenter, enabled: false } }
                           : {}),
@@ -6618,19 +6773,23 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
                   <label className="flex flex-col gap-1">
                     <span className="text-xs text-[var(--pmuted)]">موضع المذيع بالأسئلة</span>
                     <select
-                      value={template.presenterPlacement || 'cornerBottomLeft'}
-                      onChange={(e) =>
-                        patch({ presenterPlacement: e.target.value as PresenterPlacement })
-                      }
+                      value={template.presenterPlacement || 'bottomCenter'}
+                      onChange={(e) => {
+                        const nextPlacement = e.target.value as PresenterPlacement;
+                        patch({
+                          presenterPlacement: nextPlacement,
+                          ...(nextPlacement === 'bottomCenter' ? { presenterX: 50 } : {}),
+                        });
+                      }}
                       className="px-2.5 py-2 rounded-lg bg-[var(--surface)] border border-[var(--pline)] text-xs text-[var(--ptxt)] focus:border-[#00B050] focus:outline-none"
                     >
-                      <option value="bottomCenter">أسفل الوسط (ثابت)</option>
+                      <option value="bottomCenter">أسفل الوسط (بالنص)</option>
                       <option value="cornerBottomLeft">أسفل اليسار (مناسب لليوتيوب)</option>
                       <option value="cornerBottomRight">أسفل اليمين</option>
                       <option value="topLeft">أعلى اليسار</option>
                       <option value="topRight">أعلى اليمين</option>
                       <option value="sideStage">جانبي كبير</option>
-                      <option value="floating">موضع حر (اسحبه على الشاشة)</option>
+                      <option value="floating">موضع حر (تحكم X / Y أو سحب)</option>
                     </select>
                   </label>
 
@@ -6663,38 +6822,79 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
                   />
                 </label>
 
-                {template.presenterPlacement === 'floating' && (
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <label className="flex flex-col gap-1">
-                      <div className="flex justify-between text-xs text-[var(--ptxt)]">
-                        <span>موضع المذيع أفقياً (X)</span>
-                        <span className="font-mono-nums">{Math.round(template.presenterX ?? 18)}%</span>
+                {(() => {
+                  const effPct = getSlidePresenterEffectivePct(template);
+                  return (
+                    <div className="flex flex-col gap-2 p-2.5 rounded-xl bg-[var(--surface)] border border-[var(--pline)]">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold text-[var(--ptxt)]">
+                          التحكم بموضع الصندوق أفقياً وعمودياً
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            patch({
+                              presenterPlacement: 'bottomCenter',
+                              presenterX: 50,
+                              presenterY: 80,
+                            })
+                          }
+                          className="px-2 py-0.5 rounded-md bg-[#00B050]/15 border border-[#00B050]/45 text-[10px] font-extrabold text-[#00B050] dark:text-[#6ee7b7] cursor-pointer hover:bg-[#00B050]/25"
+                        >
+                          توسيط بالنص (50%) ⌖
+                        </button>
                       </div>
-                      <input
-                        type="range"
-                        min={6}
-                        max={94}
-                        step={1}
-                        value={template.presenterX ?? 18}
-                        onChange={(e) => patch({ presenterX: parseFloat(e.target.value) }, false)}
-                      />
-                    </label>
-                    <label className="flex flex-col gap-1">
-                      <div className="flex justify-between text-xs text-[var(--ptxt)]">
-                        <span>موضع المذيع عمودياً (Y)</span>
-                        <span className="font-mono-nums">{Math.round(template.presenterY ?? 81)}%</span>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <label className="flex flex-col gap-1">
+                          <div className="flex justify-between text-xs text-[var(--ptxt)]">
+                            <span>أفقياً (X)</span>
+                            <span className="font-mono-nums">{Math.round(effPct.x)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={6}
+                            max={94}
+                            step={1}
+                            value={effPct.x}
+                            onChange={(e) =>
+                              patch(
+                                {
+                                  presenterPlacement: 'floating',
+                                  presenterX: parseFloat(e.target.value),
+                                  presenterY: effPct.y,
+                                },
+                                false
+                              )
+                            }
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <div className="flex justify-between text-xs text-[var(--ptxt)]">
+                            <span>عمودياً (Y)</span>
+                            <span className="font-mono-nums">{Math.round(effPct.y)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={8}
+                            max={94}
+                            step={1}
+                            value={effPct.y}
+                            onChange={(e) =>
+                              patch(
+                                {
+                                  presenterPlacement: 'floating',
+                                  presenterX: effPct.x,
+                                  presenterY: parseFloat(e.target.value),
+                                },
+                                false
+                              )
+                            }
+                          />
+                        </label>
                       </div>
-                      <input
-                        type="range"
-                        min={8}
-                        max={94}
-                        step={1}
-                        value={template.presenterY ?? 81}
-                        onChange={(e) => patch({ presenterY: parseFloat(e.target.value) }, false)}
-                      />
-                    </label>
-                  </div>
-                )}
+                    </div>
+                  );
+                })()}
 
                 <div className="flex flex-col gap-2 p-2.5 rounded-xl bg-[var(--surface)] border border-[var(--pline)]">
                   <label className="flex items-center justify-between gap-2 cursor-pointer">
@@ -7019,12 +7219,20 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
                           <button
                             key={lm.id}
                             type="button"
-                            onClick={() =>
+                            onClick={() => {
+                              const shouldCenterLegacy =
+                                lm.id === 'audioAndReading' &&
+                                (!template.presenterPlacement ||
+                                  (template.presenterPlacement === 'cornerBottomRight' &&
+                                    (template.presenterX ?? 84) === 84));
                               patch({
                                 presenterLipSyncMode: lm.id,
                                 presenterContinuousTalk: lm.id === 'audioAndReading',
-                              })
-                            }
+                                ...(shouldCenterLegacy
+                                  ? { presenterPlacement: 'bottomCenter', presenterX: 50 }
+                                  : {}),
+                              });
+                            }}
                             className={`px-2 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
                               activeMode === lm.id
                                 ? 'bg-[#00B050]/18 border-[#00B050] text-[#00B050] dark:text-[#6ee7b7]'
@@ -7120,6 +7328,11 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
                             template.presenterStyle === 'clawatar3d' ? 'clawatar3d' : 'stylized3d',
                           presenterLipSyncMode: 'audioAndReading',
                           presenterContinuousTalk: true,
+                          ...(!template.presenterPlacement ||
+                          (template.presenterPlacement === 'cornerBottomRight' &&
+                            (template.presenterX ?? 84) === 84)
+                            ? { presenterPlacement: 'bottomCenter', presenterX: 50 }
+                            : {}),
                           presenterTalkIntensity: Math.max(75, template.presenterTalkIntensity ?? 75),
                           presenterExpressiveness: Math.max(110, template.presenterExpressiveness ?? 110),
                           presenterCommands: {
@@ -7160,6 +7373,11 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
                                 template.presenterStyle === 'clawatar3d' ? 'clawatar3d' : 'stylized3d',
                               presenterLipSyncMode: 'audioAndReading',
                               presenterContinuousTalk: true,
+                              ...(!template.presenterPlacement ||
+                              (template.presenterPlacement === 'cornerBottomRight' &&
+                                (template.presenterX ?? 84) === 84)
+                                ? { presenterPlacement: 'bottomCenter', presenterX: 50 }
+                                : {}),
                               ...(template.aiPresenter?.enabled
                                 ? { aiPresenter: { ...template.aiPresenter, enabled: false } }
                                 : {}),

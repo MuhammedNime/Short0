@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   Image as ImageIcon,
+  Info,
   Layers,
   LayoutGrid,
   Lock,
@@ -19,6 +20,10 @@ import {
   Type,
   Unlock,
 } from 'lucide-react';
+import {
+  getAiPresenterEffectivePct,
+  getSlidePresenterEffectivePct,
+} from '../canvas/presenterRenderer';
 import {
   STUDIO_LAYERS_CATALOG,
   isLayerHidden,
@@ -62,6 +67,8 @@ function getLayerIcon(id: StudioLayerId): React.FC<{ className?: string }> {
       return Type;
     case 'options':
       return LayoutGrid;
+    case 'explanation':
+      return Info;
     case 'timer':
       return Timer;
     case 'presenter':
@@ -352,6 +359,110 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
       );
     }
 
+    if (layerId === 'explanation') {
+      const expEnabled = Boolean(
+        template.showExplanationOnReveal && !template.hiddenLayers?.explanation
+      );
+      return (
+        <div className="mt-2.5 pt-2.5 border-t border-[var(--pline)] space-y-2.5 text-[11px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-[var(--ptxt)]">
+              {expEnabled ? 'تظهر عند كشف الجواب (اسحبها في التحريك الحر)' : 'المعلومة الإضافية مخفية'}
+            </span>
+            <button
+              type="button"
+              onClick={() => onUpdateTemplate(toggleLayerVisibility(template, 'explanation'), true)}
+              className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${
+                expEnabled
+                  ? 'bg-[#00B050]/18 border-[#00B050] text-[#00B050] dark:text-[#6ee7b7]'
+                  : 'bg-[var(--panel)] border-[var(--pline)] text-[var(--ptxt)] hover:border-[#00B050]'
+              }`}
+            >
+              {expEnabled ? 'إخفاء' : 'تفعيل الآن'}
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <label className="space-y-1">
+              <span className="flex justify-between font-bold text-[var(--pmuted)]">
+                <span>أفقي X</span>
+                <span className="font-mono-nums">
+                  {Math.round(template.explanationX ?? template.optionsX ?? 50)}%
+                </span>
+              </span>
+              <input
+                type="range"
+                min={5}
+                max={95}
+                value={template.explanationX ?? template.optionsX ?? 50}
+                onChange={(e) =>
+                  onUpdateTemplate({ ...template, explanationX: Number(e.target.value) })
+                }
+                className="w-full accent-[#00B050]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="flex justify-between font-bold text-[var(--pmuted)]">
+                <span>عمودي Y</span>
+                <span className="font-mono-nums">
+                  {typeof template.explanationY === 'number'
+                    ? `${Math.round(template.explanationY)}%`
+                    : 'تلقائي'}
+                </span>
+              </span>
+              <input
+                type="range"
+                min={5}
+                max={95}
+                value={template.explanationY ?? 78}
+                onChange={(e) =>
+                  onUpdateTemplate({
+                    ...template,
+                    explanationY: Number(e.target.value),
+                    explanationOffsetY: 0,
+                  })
+                }
+                className="w-full accent-[#00B050]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="flex justify-between font-bold text-[var(--pmuted)]">
+                <span>عرض البطاقة</span>
+                <span className="font-mono-nums">
+                  {Math.round(template.explanationWidth ?? template.optionsWidth)}%
+                </span>
+              </span>
+              <input
+                type="range"
+                min={30}
+                max={98}
+                value={template.explanationWidth ?? template.optionsWidth}
+                onChange={(e) =>
+                  onUpdateTemplate({ ...template, explanationWidth: Number(e.target.value) })
+                }
+                className="w-full accent-[#00B050]"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="flex justify-between font-bold text-[var(--pmuted)]">
+                <span>حجم الخط</span>
+                <span className="font-mono-nums">{template.explanationFontSize ?? 30}px</span>
+              </span>
+              <input
+                type="range"
+                min={20}
+                max={42}
+                value={template.explanationFontSize ?? 30}
+                onChange={(e) =>
+                  onUpdateTemplate({ ...template, explanationFontSize: Number(e.target.value) })
+                }
+                className="w-full accent-[#00B050]"
+              />
+            </label>
+          </div>
+        </div>
+      );
+    }
+
     if (layerId === 'timer') {
       return (
         <div className="mt-2.5 pt-2.5 border-t border-[var(--pline)] grid grid-cols-2 gap-2.5 text-[11px]">
@@ -514,8 +625,16 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
 
     if (layerId === 'presenter') {
       const isAi = Boolean(template.aiPresenter?.enabled && template.aiPresenter?.mediaKey);
-      const curX = isAi ? template.aiPresenter?.x ?? 82 : template.presenterX ?? 84;
-      const curY = isAi ? template.aiPresenter?.y ?? 78 : template.presenterY ?? 79;
+      const effPct =
+        isAi && template.aiPresenter
+          ? getAiPresenterEffectivePct(
+              template.aiPresenter,
+              template.aspectRatio,
+              template.wideLayoutMode
+            )
+          : getSlidePresenterEffectivePct(template);
+      const curX = effPct.x;
+      const curY = effPct.y;
       const curScale = isAi ? template.aiPresenter?.scale ?? 100 : template.presenterScale ?? 100;
       return (
         <div className="mt-2.5 pt-2.5 border-t border-[var(--pline)] grid grid-cols-2 gap-2.5 text-[11px]">
@@ -534,13 +653,14 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
                 if (isAi && template.aiPresenter) {
                   onUpdateTemplate({
                     ...template,
-                    aiPresenter: { ...template.aiPresenter, placement: 'floating', x: val },
+                    aiPresenter: { ...template.aiPresenter, placement: 'floating', x: val, y: curY },
                   });
                 } else {
                   onUpdateTemplate({
                     ...template,
                     presenterPlacement: 'floating',
                     presenterX: val,
+                    presenterY: curY,
                   });
                 }
               }}
@@ -562,12 +682,13 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
                 if (isAi && template.aiPresenter) {
                   onUpdateTemplate({
                     ...template,
-                    aiPresenter: { ...template.aiPresenter, placement: 'floating', y: val },
+                    aiPresenter: { ...template.aiPresenter, placement: 'floating', x: curX, y: val },
                   });
                 } else {
                   onUpdateTemplate({
                     ...template,
                     presenterPlacement: 'floating',
+                    presenterX: curX,
                     presenterY: val,
                   });
                 }

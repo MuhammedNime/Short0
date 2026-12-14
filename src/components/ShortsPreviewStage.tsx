@@ -51,7 +51,11 @@ import {
   subscribeAiPresenterFrameReady,
   syncAiPresenterPreviewVideo,
 } from '../canvas/aiPresenterMedia';
-import { preloadPresenterAssets } from '../canvas/presenterRenderer';
+import {
+  getAiPresenterEffectivePct,
+  getSlidePresenterEffectivePct,
+  preloadPresenterAssets,
+} from '../canvas/presenterRenderer';
 import {
   disposeQuizClawatarEngine,
   resetQuizClawatarTimer,
@@ -308,6 +312,7 @@ export const ShortsPreviewStage: React.FC<ShortsPreviewStageProps> = ({
     selectedLayerId === 'badge' ||
     selectedLayerId === 'question' ||
     selectedLayerId === 'options' ||
+    selectedLayerId === 'explanation' ||
     selectedLayerId === 'timer' ||
     selectedLayerId === 'brand' ||
     selectedLayerId === 'presenter'
@@ -352,6 +357,7 @@ export const ShortsPreviewStage: React.FC<ShortsPreviewStageProps> = ({
     startCanvasX: number;
     startCanvasY: number;
     startTemplate: TemplateSettings;
+    startCenterYPct?: number;
   } | null>(null);
 
   const activeSlideIndexRef = useRef(activeSlideIndex);
@@ -1703,8 +1709,17 @@ export const ShortsPreviewStage: React.FC<ShortsPreviewStageProps> = ({
     const pt = clientToCanvasPoint(e.clientX, e.clientY);
     if (!pt) return;
 
-    const priority: DragTargetId[] = ['brand', 'presenter', 'timer', 'badge', 'question', 'options'];
+    const priority: DragTargetId[] = [
+      'brand',
+      'presenter',
+      'timer',
+      'explanation',
+      'badge',
+      'question',
+      'options',
+    ];
     let matched: DragTargetId | null = null;
+    let matchedHb: StageElementHitbox | null = null;
     for (const id of priority) {
       if (isLayerLocked(templateRef.current, dragTargetToLayerId(id))) continue;
       const hb = hitboxesRef.current.find((h) => h.id === id);
@@ -1717,15 +1732,21 @@ export const ShortsPreviewStage: React.FC<ShortsPreviewStageProps> = ({
         pt.y <= hb.y + hb.h + pad
       ) {
         matched = id;
+        matchedHb = hb;
         break;
       }
     }
 
-    if (!matched) {
+    if (!matched || !matchedHb) {
       setActiveDragTarget(null);
       onSelectLayer?.(null);
       return;
     }
+
+    const gScale = Math.max(0.75, Math.min(1.25, templateRef.current.globalScale ?? 1));
+    const hbCy = matchedHb.y + matchedHb.h / 2;
+    const unscaledCy = canvasH * 0.52 + (hbCy - canvasH * 0.52) / gScale;
+    const startCenterYPct = (unscaledCy / canvasH) * 100;
 
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -1738,6 +1759,7 @@ export const ShortsPreviewStage: React.FC<ShortsPreviewStageProps> = ({
       startCanvasX: pt.x,
       startCanvasY: pt.y,
       startTemplate: { ...templateRef.current },
+      startCenterYPct,
     };
   };
 
@@ -1775,6 +1797,17 @@ export const ShortsPreviewStage: React.FC<ShortsPreviewStageProps> = ({
         optionsX: clampPct((base.optionsX ?? 50) + dxPct, 5, 95),
         optionsStartY: clampPct((base.optionsStartY ?? 48) + dyPct, 8, 92),
       };
+    } else if (session.target === 'explanation') {
+      const startY =
+        typeof base.explanationY === 'number' && Number.isFinite(base.explanationY)
+          ? base.explanationY
+          : session.startCenterYPct ?? 78;
+      next = {
+        ...base,
+        explanationX: clampPct((base.explanationX ?? base.optionsX ?? 50) + dxPct, 5, 95),
+        explanationY: clampPct(startY + dyPct, 5, 95),
+        explanationOffsetY: 0,
+      };
     } else if (session.target === 'timer') {
       next = {
         ...base,
@@ -1791,21 +1824,27 @@ export const ShortsPreviewStage: React.FC<ShortsPreviewStageProps> = ({
       };
     } else if (session.target === 'presenter') {
       if (base.aiPresenter?.enabled && base.aiPresenter?.mediaKey) {
+        const eff = getAiPresenterEffectivePct(
+          base.aiPresenter,
+          base.aspectRatio,
+          base.wideLayoutMode
+        );
         next = {
           ...base,
           aiPresenter: {
             ...base.aiPresenter,
             placement: 'floating',
-            x: clampPct((base.aiPresenter.x ?? 82) + dxPct, 4, 96),
-            y: clampPct((base.aiPresenter.y ?? 78) + dyPct, 6, 96),
+            x: clampPct(eff.x + dxPct, 4, 96),
+            y: clampPct(eff.y + dyPct, 6, 96),
           },
         };
       } else {
+        const eff = getSlidePresenterEffectivePct(base);
         next = {
           ...base,
           presenterPlacement: 'floating',
-          presenterX: clampPct((base.presenterX ?? 16) + dxPct, 4, 96),
-          presenterY: clampPct((base.presenterY ?? 80) + dyPct, 6, 96),
+          presenterX: clampPct(eff.x + dxPct, 4, 96),
+          presenterY: clampPct(eff.y + dyPct, 6, 96),
         };
       }
     }
@@ -2183,7 +2222,7 @@ export const ShortsPreviewStage: React.FC<ShortsPreviewStageProps> = ({
           {!isStoryStudio && dragMode && (
             <div className="pointer-events-none absolute bottom-2.5 inset-x-2 flex justify-center">
               <span className="px-3 py-1 rounded-lg bg-[#00B050]/95 text-white text-[11px] font-bold shadow-lg">
-                اسحب السؤال أو الخيارات أو المذيع أو المؤقت أو الشارة أو الشعار مباشرة
+                اسحب السؤال أو الخيارات أو المعلومة أو المذيع أو المؤقت أو الشارة أو الشعار مباشرة
               </span>
             </div>
           )}

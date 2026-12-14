@@ -1389,6 +1389,60 @@ export const AudioTimingPanel: React.FC<AudioTimingPanelProps> = ({
         )}
       </section>
 
+      {/* Spoken Option Reading Color Highlight Quick Toggle */}
+      {!isNonQuizWorkspace && template && onTemplateChange && (
+        <section className="flex flex-col gap-2.5 p-3 rounded-xl bg-[var(--surface)] border border-[var(--pline)]">
+          <label className="flex items-center justify-between gap-2 cursor-pointer">
+            <div>
+              <div className="text-xs font-bold text-[var(--ptxt)]">
+                تلوين كل خيار تلقائياً أثناء قراءته صوتياً 🎨
+              </div>
+              <div className="text-[10.5px] text-[var(--pmuted)] mt-0.5">
+                يتلوّن صندوق الخيار المقروء حالياً بلون واضح متزامن مع القراءة الصوتية
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={template.highlightSpokenOption !== false}
+              onChange={(e) => patchTemplate({ highlightSpokenOption: e.target.checked })}
+              className="w-4 h-4 accent-[#00B050] rounded cursor-pointer shrink-0"
+            />
+          </label>
+          {template.highlightSpokenOption !== false && (
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--pline)]">
+              <span className="text-[11px] text-[var(--pmuted)]">لون الخيار أثناء القراءة</span>
+              <div className="flex items-center gap-1.5">
+                {['#D97706', '#0284C7', '#7C3AED', '#DB2777', '#059669'].map((hex) => {
+                  const selected =
+                    ((template.spokenOptionColor || '').trim() || '#D97706').toUpperCase() === hex;
+                  return (
+                    <button
+                      key={hex}
+                      type="button"
+                      onClick={() => patchTemplate({ spokenOptionColor: hex })}
+                      title={hex}
+                      className={`w-5 h-5 rounded-full border transition-transform cursor-pointer ${
+                        selected
+                          ? 'border-white scale-110 ring-2 ring-[#00B050]'
+                          : 'border-[var(--pline)] hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  );
+                })}
+                <input
+                  type="color"
+                  value={template.spokenOptionColor?.trim() || '#D97706'}
+                  onChange={(e) => patchTemplate({ spokenOptionColor: e.target.value })}
+                  title="لون مخصص للخيار المقروء"
+                  className="w-6 h-6 rounded bg-transparent border-0 cursor-pointer"
+                />
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* 3. Countdown Timer Design & Live Visual Sync */}
       {!isNonQuizWorkspace && template && onTemplateChange && (
         <section className="flex flex-col gap-3 border-t border-[var(--pline)] pt-5">

@@ -90,7 +90,14 @@ export interface TimelineSoundEvent {
   sfxVolume?: number;
 }
 
-export type DragTargetId = 'badge' | 'question' | 'options' | 'timer' | 'brand' | 'presenter';
+export type DragTargetId =
+  | 'badge'
+  | 'question'
+  | 'options'
+  | 'explanation'
+  | 'timer'
+  | 'brand'
+  | 'presenter';
 
 export interface StageElementHitbox {
   id: DragTargetId;
@@ -4060,7 +4067,9 @@ function drawTvStudioSidebar(
   // 3. Embedded Prize Ladder (if enabled & sideColumn) OR Episode Question Map Grid
   const showEmbeddedLadder =
     Boolean(template.showPrizeLadder) && (template.prizeLadderStyle || 'topStrip') === 'sideColumn';
-  const footerReserve = 74;
+  const showFooterPill =
+    slide.slideType === 'dialogue' || (hasDiffPill && slide.difficulty === 'hard');
+  const footerReserve = showFooterPill ? 74 : 24;
   const availMidH = Math.max(140, py + ph - cursorY - footerReserve);
 
   if (showEmbeddedLadder && slides.length > 0) {
@@ -4144,30 +4153,30 @@ function drawTvStudioSidebar(
     }
   }
 
-  // 4. Bottom Live Status Pill
-  const footY = py + ph - 56;
-  const pulse = 0.65 + 0.35 * Math.sin(globalTime * 4);
-  drawRoundedRect(ctx, px + 16, footY, pw - 32, 40, 12);
-  ctx.fillStyle = darkBg ? 'rgba(0, 176, 80, 0.14)' : 'rgba(0, 176, 80, 0.1)';
-  ctx.fill();
-  ctx.strokeStyle = hexToRgba(primaryCorrect, 0.55);
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.arc(px + pw - 32, footY + 20, 5.5, 0, Math.PI * 2);
-  ctx.fillStyle = hexToRgba('#22C55E', pulse);
-  ctx.fill();
-  ctx.font = `700 17px ${fontStack}`;
-  ctx.direction = 'rtl';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = darkBg ? '#A7F3D0' : '#047857';
-  const footText =
-    slide.slideType === 'dialogue'
-      ? `${slide.speakerNames?.[0] || 'مذيع 1'} × ${slide.speakerNames?.[1] || 'مذيع 2'}`
-      : hasDiffPill && slide.difficulty === 'hard'
-        ? 'مرحلة التحدي الصعب 🔥'
-        : 'بث استوديو 16:9 مباشر';
-  ctx.fillText(footText, px + pw / 2 - 8, footY + 21);
+  // 4. Optional Bottom Footer Pill (Dialogue speakers / Hard challenge only)
+  if (showFooterPill) {
+    const footY = py + ph - 56;
+    const pulse = 0.65 + 0.35 * Math.sin(globalTime * 4);
+    drawRoundedRect(ctx, px + 16, footY, pw - 32, 40, 12);
+    ctx.fillStyle = darkBg ? 'rgba(0, 176, 80, 0.14)' : 'rgba(0, 176, 80, 0.1)';
+    ctx.fill();
+    ctx.strokeStyle = hexToRgba(primaryCorrect, 0.55);
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(px + pw - 32, footY + 20, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = hexToRgba('#22C55E', pulse);
+    ctx.fill();
+    ctx.font = `700 17px ${fontStack}`;
+    ctx.direction = 'rtl';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = darkBg ? '#A7F3D0' : '#047857';
+    const footText =
+      slide.slideType === 'dialogue'
+        ? `${slide.speakerNames?.[0] || 'مذيع 1'} × ${slide.speakerNames?.[1] || 'مذيع 2'}`
+        : 'مرحلة التحدي الصعب 🔥';
+    ctx.fillText(footText, px + pw / 2 - 8, footY + 21);
+  }
 
   ctx.restore();
 }
@@ -4452,6 +4461,7 @@ export function computeStageLayerLayout(
       ? ladderMetrics.x + ladderMetrics.w + 26
       : 48;
   const wideRightBound = W - 48;
+  const hasLeftSidebar = isWide && (isTvSidebar || ladderMetrics?.mode === 'sideColumn');
   const shiftForWideLadder = isTvSidebar
     ? Math.round((wideLeftBound - 48) / 2)
     : ladderMetrics?.mode === 'sideColumn'
@@ -4459,6 +4469,12 @@ export function computeStageLayerLayout(
       : 0;
   const wideAvailW = wideRightBound - wideLeftBound;
   const wideCenterX = (wideLeftBound + wideRightBound) / 2;
+  const mapStagePctToX = (pct: number) =>
+    hasLeftSidebar ? wideLeftBound + (pct / 100) * wideAvailW : (pct / 100) * W;
+  const clampStageX = (cx: number, halfSpan: number) =>
+    hasLeftSidebar
+      ? Math.max(wideLeftBound + halfSpan, Math.min(wideRightBound - halfSpan, cx))
+      : cx;
 
   let topSafeFloor = isWide ? 24 : 44;
   if (progressRect) {
@@ -4496,15 +4512,16 @@ export function computeStageLayerLayout(
     const visW = boxW * badgeScale;
     const visH = boxH * badgeScale;
     const rawBadgeCenterX =
-      isWide && !isFreeLayout && (template.badgeX ?? 50) === 50
+      isWide && (template.badgeX ?? 50) === 50
         ? wideCenterX
-        : ((template.badgeX ?? 50) / 100) * W + shiftForWideLadder;
-    const centerX = isFreeLayout
-      ? rawBadgeCenterX
-      : Math.max(
-          (isWide ? wideLeftBound : 24) + visW / 2,
-          Math.min((isWide ? wideRightBound : W - 24) - visW / 2, rawBadgeCenterX)
-        );
+        : mapStagePctToX(template.badgeX ?? 50);
+    const centerX =
+      hasLeftSidebar || !isFreeLayout
+        ? Math.max(
+            (isWide ? wideLeftBound : 24) + visW / 2,
+            Math.min((isWide ? wideRightBound : W - 24) - visW / 2, rawBadgeCenterX)
+          )
+        : rawBadgeCenterX;
     const desiredBadgeY =
       isWide && !isFreeLayout
         ? Math.min(H * 0.16, (template.badgeY / 100) * H)
@@ -4550,7 +4567,7 @@ export function computeStageLayerLayout(
     ? slideImgDimensions!.width / Math.max(1, slideImgDimensions!.height)
     : 1;
   let estWideImgW = 0;
-  if (isExternalAboveImg && isWide && !isFreeLayout) {
+  if (isExternalAboveImg && isWide) {
     estWideImgW = Math.min(440, (imgAspect >= 1 ? 350 : 270 * imgAspect) * Math.min(1.35, imgUserScale));
   }
 
@@ -4558,7 +4575,7 @@ export function computeStageLayerLayout(
   const wingReserve = boxStyle === 'millionaireHex' && !isWide ? 88 : 0;
   const wideMaxQW = isExternalAboveImg ? Math.max(400, wideAvailW - estWideImgW - 56) : wideAvailW;
   const qW =
-    isWide && !isFreeLayout
+    isWide
       ? Math.min(wideMaxQW, userQW)
       : isFreeLayout
         ? userQW
@@ -4575,22 +4592,21 @@ export function computeStageLayerLayout(
   const insideSideGap = isInsideSideImg ? 20 : 0;
   const qTextMaxW = Math.max(150, qW - qPadX * 2 - insideSideImgW - insideSideGap);
 
-  let qFontSize =
-    isWide && !isFreeLayout
-      ? Math.min(68, Math.max(42, Math.round(template.questionFontSize * 0.88)))
-      : template.questionFontSize;
+  let qFontSize = isWide
+    ? Math.min(68, Math.max(42, Math.round(template.questionFontSize * 0.88)))
+    : template.questionFontSize;
 
   if (isChannelLayout && !isWide && !isFreeLayout) {
     if (qRawText.length > 65) qFontSize = Math.round(qFontSize * 0.62);
     else if (qRawText.length > 38) qFontSize = Math.round(qFontSize * 0.78);
-  } else if (isWide && !isFreeLayout && qRawText.length > 75) {
+  } else if (isWide && qRawText.length > 75) {
     qFontSize = Math.round(qFontSize * 0.8);
   }
 
   ctx.font = `800 ${qFontSize}px ${fontStack}`;
   ctx.direction = 'rtl';
   let qLines = qHasMath ? [qRawText] : wrapArabicText(ctx, qRawText, qTextMaxW);
-  if (!isFreeLayout && !qHasMath && qLines.length > 3 && qFontSize > 34) {
+  if ((!isFreeLayout || isWide) && !qHasMath && qLines.length > 3 && qFontSize > 34) {
     qFontSize = Math.max(34, Math.round(qFontSize * 0.82));
     ctx.font = `800 ${qFontSize}px ${fontStack}`;
     qLines = wrapArabicText(ctx, qRawText, qTextMaxW);
@@ -4598,7 +4614,7 @@ export function computeStageLayerLayout(
 
   let minChannelQH =
     (template.questionHeightPct ?? 0) > 0
-      ? isWide && !isFreeLayout && template.questionHeightPct === 16
+      ? isWide && template.questionHeightPct === 16
         ? Math.round(H * 0.2)
         : (template.questionHeightPct / 100) * H
       : 0;
@@ -4740,8 +4756,12 @@ export function computeStageLayerLayout(
           ? 1
           : 2;
   const userOptAreaW = (Math.max(35, Math.min(100, template.optionsWidth ?? 94)) / 100) * W;
-  const maxStageOptW = isWide && !isFreeLayout ? wideAvailW : W - 24 - optSide * 2;
-  let totalOptionsW = isWide && !isFreeLayout ? Math.min(wideAvailW, userOptAreaW) : Math.min(maxStageOptW, userOptAreaW);
+  const maxStageOptW = isWide ? wideAvailW : W - 24 - optSide * 2;
+  let totalOptionsW = isWide
+    ? Math.min(wideAvailW, userOptAreaW)
+    : isFreeLayout
+      ? userOptAreaW
+      : Math.min(maxStageOptW, userOptAreaW);
 
   const hasAnyOptionImg = Array.from({ length: optionCount }, (_, idx) =>
     Boolean(slide.optionImages?.[idx]?.dataUrl)
@@ -4779,7 +4799,7 @@ export function computeStageLayerLayout(
             : isSquare
               ? 200
               : 250
-          : isWide && !isFreeLayout
+          : isWide
             ? !is2x2Layout
               ? Math.min(112, Math.max(72, Math.round(template.optionHeight * 0.72)))
               : Math.min(156, Math.max(92, template.optionHeight))
@@ -4799,7 +4819,7 @@ export function computeStageLayerLayout(
     !isTeamBattle &&
     isTwoOptionSideBySide &&
     is2x2Layout &&
-    !isFreeLayout
+    (!isFreeLayout || isWide)
       ? Math.max(baseOptH, isWide ? 168 : isVersus ? 210 : 178)
       : baseOptH;
 
@@ -4897,8 +4917,17 @@ export function computeStageLayerLayout(
   const expFontFamily = template.explanationFontFamily || template.fontFamily;
   const expFontStack = `'${expFontFamily}', 'Cairo', 'Tajawal', sans-serif`;
   const expCardStyle: ExplanationCardStyle = template.explanationStyle || 'card';
-  const hasExplanation = Boolean(template.showExplanationOnReveal && expTextTrimmed);
-  let expBoxW = Math.min(W - 120, Math.max(720, (template.optionsWidth / 100) * W));
+  const hasExplanation = Boolean(
+    template.showExplanationOnReveal && !template.hiddenLayers?.explanation && expTextTrimmed
+  );
+  const hasCustomExpWidth =
+    typeof template.explanationWidth === 'number' && Number.isFinite(template.explanationWidth);
+  const expWidthPct = hasCustomExpWidth
+    ? Math.max(30, Math.min(98, template.explanationWidth!))
+    : Math.max(35, Math.min(100, template.optionsWidth));
+  let expBoxW = hasCustomExpWidth
+    ? (expWidthPct / 100) * W
+    : Math.min(W - 120, Math.max(720, (expWidthPct / 100) * W));
   let expFontSize = Math.max(20, Math.min(44, template.explanationFontSize ?? 30));
   let expBoxH = 0;
   let expLines: string[] = [];
@@ -4906,10 +4935,12 @@ export function computeStageLayerLayout(
   const expSourceH = expSourceTrimmed ? 34 : 0;
   const measureExplanation = (fSz: number) => {
     if (!hasExplanation) return;
-    if (isWide && !isFreeLayout) {
-      expBoxW = Math.min(wideAvailW, expBoxW);
+    if (isWide) {
+      expBoxW = Math.min(hasLeftSidebar || !isFreeLayout ? wideAvailW : W - 40, expBoxW);
     } else if (!isFreeLayout) {
       expBoxW = Math.min(W - 72, expBoxW);
+    } else {
+      expBoxW = Math.min(W - 24, expBoxW);
     }
     const maxW = expBoxW - 48;
     if (expHasMath) {
@@ -4957,7 +4988,10 @@ export function computeStageLayerLayout(
   let expReserveGap = 16;
   let belowTimerGap = 16;
   const computeBottomSafeLimit = () => {
-    const expReserve = hasExplanation ? expBoxH + expReserveGap + 8 : 0;
+    const expReserve =
+      hasExplanation && typeof template.explanationY !== 'number'
+        ? expBoxH + expReserveGap + 8
+        : 0;
     const belowReserve =
       hasTimerEnabled && timerPlacement === 'belowOptions'
         ? optBottom + extOptBottomPad + belowTimerGap + timerBoxH + 14
@@ -5114,28 +5148,31 @@ export function computeStageLayerLayout(
 
   // === Horizontal Centers ===
   let qCenterX: number;
-  if (isWide && !isFreeLayout) {
+  if (isWide && (hasLeftSidebar || !isFreeLayout)) {
     if (isExternalAboveImg) {
       const wideImgCenterX = wideLeftBound + imgFrameW / 2 + 12;
       const wideQLeftBound = wideImgCenterX + imgFrameW / 2 + 32;
+      const wideQCenter = (wideQLeftBound + wideRightBound) / 2;
+      const mappedQX = wideQLeftBound + ((template.questionX ?? 50) / 100) * Math.max(0, wideRightBound - wideQLeftBound);
       qCenterX =
         (template.questionX ?? 50) === 50
-          ? (wideQLeftBound + wideRightBound) / 2
+          ? wideQCenter
           : Math.max(
               wideQLeftBound + qW / 2,
-              Math.min(wideRightBound - qW / 2, ((template.questionX ?? 50) / 100) * W + shiftForWideLadder)
+              Math.min(wideRightBound - qW / 2, mappedQX)
             );
     } else {
+      const rawWideQX = mapStagePctToX(template.questionX ?? 50);
       qCenterX =
         (template.questionX ?? 50) === 50
           ? wideCenterX
           : Math.max(
-              wideLeftBound + qW / 2,
-              Math.min(wideRightBound - qW / 2, ((template.questionX ?? 50) / 100) * W + shiftForWideLadder)
+              wideLeftBound + qW / 2 + qSide + wingReserve / 2,
+              Math.min(wideRightBound - qW / 2 - qSide - wingReserve / 2, rawWideQX)
             );
     }
   } else {
-    const rawQX = ((template.questionX ?? 50) / 100) * W + shiftForWideLadder;
+    const rawQX = ((template.questionX ?? 50) / 100) * W;
     const minMargin = qSide + wingReserve / 2 + 10;
     qCenterX = isFreeLayout
       ? rawQX
@@ -5143,18 +5180,18 @@ export function computeStageLayerLayout(
   }
 
   const optionsAreaCenterX =
-    isWide && !isFreeLayout
+    isWide && (hasLeftSidebar || !isFreeLayout)
       ? (template.optionsX ?? 50) === 50
         ? wideCenterX
         : Math.max(
-            wideLeftBound + totalOptionsW / 2,
-            Math.min(wideRightBound - totalOptionsW / 2, ((template.optionsX ?? 50) / 100) * W + shiftForWideLadder)
+            wideLeftBound + totalOptionsW / 2 + optSide,
+            Math.min(wideRightBound - totalOptionsW / 2 - optSide, mapStagePctToX(template.optionsX ?? 50))
           )
       : isFreeLayout
-        ? ((template.optionsX ?? 50) / 100) * W + shiftForWideLadder
+        ? ((template.optionsX ?? 50) / 100) * W
         : Math.max(
             totalOptionsW / 2 + optSide + 10,
-            Math.min(W - totalOptionsW / 2 - optSide - 10, ((template.optionsX ?? 50) / 100) * W + shiftForWideLadder)
+            Math.min(W - totalOptionsW / 2 - optSide - 10, ((template.optionsX ?? 50) / 100) * W)
           );
 
   // Build Option Item Boxes + Image + Question + Explanation helpers so free-timer scan can also re-pack if stage is 100% full
@@ -5340,10 +5377,11 @@ export function computeStageLayerLayout(
       const timerZoneBottom = optionsStartPx - optTop - timerGapBottom - timerBoxH / 2;
       const timerMidpoint = (questionRect.outerY + questionRect.outerH + optionsStartPx - optTop) / 2;
       const desiredTimerY = (template.timerY / 100) * H;
-      resolvedTimerCenterX =
-        isWide && !isFreeLayout && (template.timerX ?? 50) === 50
+      const rawTimerX =
+        isWide && (template.timerX ?? 50) === 50
           ? wideCenterX
-          : ((template.timerX ?? 50) / 100) * W + shiftForWideLadder;
+          : mapStagePctToX(template.timerX ?? 50);
+      resolvedTimerCenterX = clampStageX(rawTimerX, timerBoxW / 2);
       resolvedTimerCenterY = isFreeLayout
         ? desiredTimerY
         : timerZoneBottom >= timerZoneTop
@@ -5368,14 +5406,15 @@ export function computeStageLayerLayout(
       resolvedTimerCenterX = questionRect.centerX;
       resolvedTimerCenterY = questionRect.centerY;
     } else if (timerPlacement === 'free') {
-      const rawX = ((template.timerX ?? 50) / 100) * W;
+      const rawX = mapStagePctToX(template.timerX ?? 50);
       const rawY = (template.timerY / 100) * H;
-      resolvedTimerCenterX = isFreeLayout
-        ? rawX
-        : Math.max(
-            (isWide ? wideLeftBound : 24) + timerBoxW / 2,
-            Math.min((isWide ? wideRightBound : W - 24) - timerBoxW / 2, rawX)
-          );
+      resolvedTimerCenterX =
+        hasLeftSidebar || !isFreeLayout
+          ? Math.max(
+              (isWide ? wideLeftBound : 24) + timerBoxW / 2,
+              Math.min((isWide ? wideRightBound : W - 24) - timerBoxW / 2, rawX)
+            )
+          : rawX;
       resolvedTimerCenterY = isFreeLayout
         ? rawY
         : Math.max(
@@ -5395,11 +5434,45 @@ export function computeStageLayerLayout(
         ? resolvedTimerCenterY + timerBoxH / 2 + expReserveGap
         : optionsBottomPx + optBottom + expReserveGap;
     const maxExpBottom = H - bottomMargin;
-    const rawExpTop = expMinTop + expOffsetY;
-    const expTop = isFreeLayout
-      ? rawExpTop
-      : Math.max(expMinTop, Math.min(maxExpBottom - expBoxH, rawExpTop));
-    const expCX = optionsAreaCenterX;
+    let expTop: number;
+    if (typeof template.explanationY === 'number' && Number.isFinite(template.explanationY)) {
+      const desiredExpCenterY = (Math.max(4, Math.min(96, template.explanationY)) / 100) * H;
+      const desiredTopFromPct = desiredExpCenterY - expBoxH / 2 + expOffsetY;
+      if (isFreeLayout) {
+        expTop = Math.max(8, Math.min(H - expBoxH - 8, desiredTopFromPct));
+      } else if (desiredTopFromPct + expBoxH <= questionRect.outerY - 8) {
+        const topBandMin = Math.max(8, topSafeFloor + 4);
+        const topBandMax = Math.max(topBandMin, questionRect.outerY - expBoxH - 8);
+        expTop = Math.max(topBandMin, Math.min(topBandMax, desiredTopFromPct));
+      } else {
+        expTop = Math.max(
+          expMinTop,
+          Math.min(Math.max(expMinTop, maxExpBottom - expBoxH), desiredTopFromPct)
+        );
+      }
+    } else {
+      const rawExpTop = expMinTop + expOffsetY;
+      expTop = isFreeLayout
+        ? Math.max(8, Math.min(H - expBoxH - 8, rawExpTop))
+        : Math.max(expMinTop, Math.min(Math.max(expMinTop, maxExpBottom - expBoxH), rawExpTop));
+    }
+
+    let expCX: number;
+    if (typeof template.explanationX === 'number' && Number.isFinite(template.explanationX)) {
+      const rawExpX =
+        isWide && (hasLeftSidebar || !isFreeLayout)
+          ? mapStagePctToX(template.explanationX)
+          : (template.explanationX / 100) * W;
+      expCX =
+        isFreeLayout && !hasLeftSidebar
+          ? Math.max(expBoxW / 2 + 8, Math.min(W - expBoxW / 2 - 8, rawExpX))
+          : Math.max(
+              (isWide ? wideLeftBound : 20) + expBoxW / 2,
+              Math.min((isWide ? wideRightBound : W - 20) - expBoxW / 2, rawExpX)
+            );
+    } else {
+      expCX = optionsAreaCenterX;
+    }
     const expCY = expTop + expBoxH / 2;
 
     explanationData = {
@@ -11026,19 +11099,62 @@ export function renderQuizFrame(
         : -1;
     const isFakeDecoy = isFakeoutActive && i === fakeoutIndex;
 
+    let groupStart = i;
+    while (groupStart > 0 && Math.abs(tOptionStarts[groupStart - 1] - tOptionStarts[i]) <= 0.01) {
+      groupStart -= 1;
+    }
+    let groupEnd = i;
+    while (
+      groupEnd + 1 < optionCount &&
+      Math.abs(tOptionStarts[groupEnd + 1] - tOptionStarts[i]) <= 0.01
+    ) {
+      groupEnd += 1;
+    }
+    let optWindowStart = tOptionStarts[i];
     let optWindowEnd = tThinkingStart;
-    for (let k = i + 1; k < optionCount; k++) {
+    for (let k = groupEnd + 1; k < optionCount; k++) {
       if (tOptionStarts[k] > tOptionStarts[i] + 0.01) {
         optWindowEnd = tOptionStarts[k];
         break;
       }
     }
+    if (groupEnd > groupStart) {
+      const groupCount = groupEnd - groupStart + 1;
+      const vRate = getVoiceSpeedRate(timing);
+      const hasAnyGroupVoice = Array.from({ length: groupCount }, (_, g) =>
+        Boolean(slide.voiceover?.options?.[groupStart + g]?.dataUrl)
+      ).some(Boolean);
+      if (hasAnyGroupVoice) {
+        let cursor = tOptionStarts[groupStart];
+        for (let idx = groupStart; idx <= groupEnd; idx++) {
+          const clip = slide.voiceover?.options?.[idx];
+          const remaining = groupEnd - idx + 1;
+          const avail = Math.max(0.15, optWindowEnd - cursor);
+          const span = clip?.dataUrl
+            ? Math.min(avail, (clip.duration > 0.05 ? clip.duration : 1.0) / vRate + 0.04)
+            : avail / remaining;
+          const nextCursor = Math.min(optWindowEnd, cursor + span);
+          if (idx === i) {
+            optWindowStart = cursor;
+            optWindowEnd = nextCursor;
+            break;
+          }
+          cursor = nextCursor;
+        }
+      } else {
+        const slice = Math.max(0.08, (optWindowEnd - tOptionStarts[groupStart]) / groupCount);
+        const offsetIdx = i - groupStart;
+        optWindowStart = tOptionStarts[groupStart] + offsetIdx * slice;
+        optWindowEnd =
+          offsetIdx === groupCount - 1 ? optWindowEnd : optWindowStart + slice;
+      }
+    }
     const isSpokenHighlight =
-      Boolean(template.highlightSpokenOption) &&
+      template.highlightSpokenOption !== false &&
       !isRevealed &&
       !isFakeDecoy &&
       !isEliminatedNow &&
-      localTime >= tOptionStarts[i] &&
+      localTime >= optWindowStart &&
       localTime < optWindowEnd;
 
     const { boxW, boxH, centerX, centerY } = layoutOptions.items[i];
@@ -11052,7 +11168,8 @@ export function renderQuizFrame(
     let finalAlpha = tr.opacity;
 
     if (isSpokenHighlight) {
-      finalScale *= 1.032;
+      const spokenProg = clamp01((localTime - optWindowStart) / 0.16);
+      finalScale *= 1.036 + 0.012 * Math.sin(spokenProg * Math.PI);
     }
 
     if (isFakeDecoy) {
@@ -11092,6 +11209,12 @@ export function renderQuizFrame(
     }
     ctx.scale(finalScale, finalScale);
 
+    const optHexLow = (template.optionBoxColor || '').toLowerCase();
+    const defaultSpokenHex =
+      optHexLow === '#f59e0b' || optHexLow === '#d97706' ? '#0284C7' : '#D97706';
+    const spokenFillHex = (template.spokenOptionColor || '').trim() || defaultSpokenHex;
+    const spokenUseLightText = isColorDark(spokenFillHex);
+
     const effectiveFillHex =
       isRevealed && isCorrect
         ? template.correctColor
@@ -11099,14 +11222,18 @@ export function renderQuizFrame(
           ? '#d97706'
           : isWrongRed
             ? wrongColor
-            : template.optionBoxColor;
+            : isSpokenHighlight
+              ? spokenFillHex
+              : template.optionBoxColor;
 
     const effectiveFillOpacity =
       (isRevealed && isCorrect) || isFakeDecoy
         ? 1
         : isWrongRed
           ? 0.94
-          : template.optionBoxOpacity;
+          : isSpokenHighlight
+            ? Math.max(0.95, template.optionBoxOpacity)
+            : template.optionBoxOpacity;
 
     const boxFill = hexToRgba(effectiveFillHex, effectiveFillOpacity);
 
@@ -11118,7 +11245,9 @@ export function renderQuizFrame(
           : isWrongRed
             ? '#FECACA'
             : isSpokenHighlight
-              ? '#FFF3B0'
+              ? spokenUseLightText
+                ? '#FEF08A'
+                : '#0B0F17'
               : isVersus
                 ? i === 0
                   ? '#F59E0B'
@@ -11126,7 +11255,11 @@ export function renderQuizFrame(
                 : template.optionBorderColor;
 
     const shouldDrawBody =
-      template.optionBoxOpacity > 0.01 || (isRevealed && isCorrect) || isWrongRed || isFakeDecoy;
+      template.optionBoxOpacity > 0.01 ||
+      (isRevealed && isCorrect) ||
+      isWrongRed ||
+      isFakeDecoy ||
+      isSpokenHighlight;
 
     if (shouldDrawBody) {
       if (isRevealed && isCorrect) {
@@ -11140,6 +11273,18 @@ export function renderQuizFrame(
           boxStyle
         );
         ctx.fillStyle = hexToRgba(template.correctColor, 0.34);
+        ctx.fill();
+      } else if (isSpokenHighlight) {
+        traceBoxPath(
+          ctx,
+          -boxW / 2 - 6,
+          -boxH / 2 - 6,
+          boxW + 12,
+          boxH + 12,
+          template.optionBorderRadius + 4,
+          boxStyle
+        );
+        ctx.fillStyle = hexToRgba(spokenFillHex, 0.32);
         ctx.fill();
       } else if (isWrongRed) {
         traceBoxPath(
@@ -11176,7 +11321,7 @@ export function renderQuizFrame(
         boxGloss: template.boxGloss && !((isRevealed && isCorrect) || isWrongRed),
         enhanced: enhanced && !((isRevealed && isCorrect) || isWrongRed),
         shadowIntensity: (isRevealed && isCorrect) || isWrongRed ? 0.5 : shadowIntensity,
-        glowIntensity: isSpokenHighlight ? Math.max(0.55, glowIntensity) : glowIntensity,
+        glowIntensity: isSpokenHighlight ? Math.max(0.62, glowIntensity) : glowIntensity,
         isHighlighted: isSpokenHighlight,
         shadowOffsetY: 8,
         drawFill: true,
@@ -11390,11 +11535,13 @@ export function renderQuizFrame(
           ? '#FFFFFF'
           : isWrongRed
             ? '#FEE2E2'
-            : isTrueFalse && template.optionLabelStyle === 'none'
-              ? i === 0
-                ? '#16a34a'
-                : '#dc2626'
-              : template.optionLabelBgColor;
+            : isSpokenHighlight
+              ? '#FFFFFF'
+              : isTrueFalse && template.optionLabelStyle === 'none'
+                ? i === 0
+                  ? '#16a34a'
+                  : '#dc2626'
+                : template.optionLabelBgColor;
       ctx.fill();
 
       ctx.font = `800 ${Math.round(badgeSize * 0.52)}px ${fontStack}`;
@@ -11403,9 +11550,11 @@ export function renderQuizFrame(
           ? template.correctColor
           : isWrongRed
             ? wrongColor
-            : isTrueFalse && template.optionLabelStyle === 'none'
-              ? '#FFFFFF'
-              : template.optionLabelTextColor;
+            : isSpokenHighlight
+              ? spokenFillHex
+              : isTrueFalse && template.optionLabelStyle === 'none'
+                ? '#FFFFFF'
+                : template.optionLabelTextColor;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(labelStr, badgeCenterX, badgeCenterY + 2);
@@ -11579,7 +11728,11 @@ export function renderQuizFrame(
         ? '#FFFFFF'
         : (isRevealed && isCorrect) || isWrongRed
           ? '#FFFFFF'
-          : template.optionTextColor;
+          : isSpokenHighlight
+            ? spokenUseLightText
+              ? '#FFFFFF'
+              : '#0B0F17'
+            : template.optionTextColor;
 
     if (optHasMath) {
       drawSmartQuizText(
@@ -11649,7 +11802,7 @@ export function renderQuizFrame(
         ctx.textBaseline = 'middle';
         if (enhanced) {
           ctx.fillStyle =
-            isRevealed || isColorDark(template.optionBoxColor) || (optImg && optImgPlace === 'coverFill')
+            isRevealed || isColorDark(effectiveFillHex) || (optImg && optImgPlace === 'coverFill')
               ? 'rgba(0,0,0,0.45)'
               : 'rgba(255,255,255,0.28)';
           renderedOptLines.forEach((line, lIdx) => {
@@ -12267,13 +12420,19 @@ export function renderQuizFrame(
   }
 
   // 7. Layer 7: Optional Explanation Note & Verified Source on Reveal
-  if (isRevealed && layoutExplanation) {
+  const isDragPreviewExplanation =
+    isPreview && Boolean(interactiveState?.dragMode) && !isRevealed;
+  if ((isRevealed || isDragPreviewExplanation) && layoutExplanation) {
     const expMaxDur = Math.max(0, template.explanationDuration ?? 0);
     const expHoldAlpha =
-      expMaxDur > 0 && revealElapsed > expMaxDur - 0.25
+      isRevealed && expMaxDur > 0 && revealElapsed > expMaxDur - 0.25
         ? clamp01(1 - (revealElapsed - (expMaxDur - 0.25)) / 0.25)
         : 1;
-    const expAlpha = clamp01(revealElapsed / 0.35) * expHoldAlpha;
+    const expAlpha = isRevealed
+      ? clamp01(revealElapsed / 0.35) * expHoldAlpha
+      : interactiveState?.activeTarget === 'explanation'
+        ? 0.92
+        : 0.58;
     if (expAlpha > 0.01) {
       const expBg = template.explanationBgColor?.trim() || template.correctColor;
       const expFg = template.explanationTextColor?.trim() || '#FFFFFF';
@@ -12551,7 +12710,13 @@ export function renderQuizFrame(
   let presenterRectForHitbox: { x: number; y: number; w: number; h: number } | null = null;
   const aiSlideTiming = computeAiPresenterFrameTiming(globalTime, slides, template, timing, audio);
   if (!template.hiddenLayers?.presenter && aiSlideTiming && template.aiPresenter?.enabled) {
-    const pRect = resolveAiPresenterRect(template.aiPresenter, W, H, template.aspectRatio);
+    const pRect = resolveAiPresenterRect(
+      template.aiPresenter,
+      W,
+      H,
+      template.aspectRatio,
+      template.wideLayoutMode
+    );
     presenterRectForHitbox = pRect;
     drawAiPresenterVideoFrame(ctx, template, template.aiPresenter, pRect, fontStack, {
       videoTimeSec: aiSlideTiming.videoTimeSec,
@@ -12822,6 +12987,22 @@ export function renderQuizFrame(
         layoutOptions.totalH
       ),
       label: template.lockedLayers?.options ? 'الخيارات 🔒' : 'الخيارات',
+    });
+  }
+  if (
+    layoutExplanation &&
+    !template.hiddenLayers?.explanation &&
+    (isRevealed || (isPreview && interactiveState?.dragMode))
+  ) {
+    collectedHitboxes.push({
+      id: 'explanation',
+      ...mapScaledBox(
+        layoutExplanation.centerX,
+        layoutExplanation.centerY,
+        layoutExplanation.boxW,
+        layoutExplanation.boxH
+      ),
+      label: template.lockedLayers?.explanation ? 'المعلومة الإضافية 🔒' : 'المعلومة الإضافية',
     });
   }
   if (layoutTimer.enabled && !template.hiddenLayers?.timer) {

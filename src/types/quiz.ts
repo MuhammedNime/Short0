@@ -782,6 +782,7 @@ export type StudioLayerId =
   | 'question'
   | 'slideMedia'
   | 'options'
+  | 'explanation'
   | 'timer'
   | 'presenter'
   | 'brand'
@@ -883,6 +884,9 @@ export interface TemplateSettings {
   showExplanationOnReveal: boolean;
   explanationBgColor?: string;
   explanationTextColor?: string;
+  explanationX?: number; // percentage 5..95
+  explanationY?: number; // percentage 5..95 (undefined = automatic placement below options)
+  explanationWidth?: number; // percentage 30..98 (undefined = follow options/stage width)
   explanationOffsetY?: number;
   explanationDuration?: number; // 0 = full reveal hold, 1..10s = custom display seconds
   explanationFontFamily?: 'inherit' | 'Cairo' | 'Tajawal' | 'Amiri';
@@ -933,6 +937,7 @@ export interface TemplateSettings {
   revealConfetti?: boolean;
   revealShockwave?: boolean;
   highlightSpokenOption?: boolean;
+  spokenOptionColor?: string;
   showIntroHook?: boolean;
   introHookStyle?: IntroHookStyle;
   introBumperSubtitle?: string;
@@ -2587,6 +2592,10 @@ export function applyCustomTemplateSettings(
     next.timerY = current.timerY;
     next.badgeX = current.badgeX;
     next.badgeY = current.badgeY;
+    next.explanationX = current.explanationX;
+    next.explanationY = current.explanationY;
+    next.explanationWidth = current.explanationWidth;
+    next.explanationOffsetY = current.explanationOffsetY;
   }
   return next;
 }
@@ -4628,7 +4637,8 @@ export const DEFAULT_TEMPLATE: TemplateSettings = {
   bgFilterTarget: 'background',
   revealConfetti: false,
   revealShockwave: false,
-  highlightSpokenOption: false,
+  highlightSpokenOption: true,
+  spokenOptionColor: '',
   showIntroHook: false,
   introHookStyle: 'card',
   introBumperSubtitle: 'هل يمكنك حل جميع الأسئلة؟',
@@ -4654,12 +4664,12 @@ export const DEFAULT_TEMPLATE: TemplateSettings = {
 
   presenterEnabled: false,
   presenterStyle: 'stylized3d',
-  presenterPlacement: 'cornerBottomRight',
+  presenterPlacement: 'bottomCenter',
   midEngagementEveryN: 0,
   midEngagementText: 'لو حلّيت السؤال صح 👍 حط لايك واشترك! 🔔',
   presenterScale: 100,
-  presenterX: 84,
-  presenterY: 79,
+  presenterX: 50,
+  presenterY: 80,
   presenterFrameShape: 'broadcastCard',
   presenterIntroFullscreen: true,
   presenterOutroFullscreen: true,
@@ -6011,7 +6021,7 @@ export const CHANNEL_STARTER_KITS: ChannelStarterKit[] = [
       cameraMotionIntensity: 'subtle',
       revealConfetti: true,
       presenterEnabled: true,
-      presenterPlacement: 'cornerBottomRight',
+      presenterPlacement: 'bottomCenter',
       presenterScale: 88,
     },
     timingPatch: {

@@ -6,6 +6,7 @@ export type DraggableLayerTarget =
   | 'badge'
   | 'question'
   | 'options'
+  | 'explanation'
   | 'timer'
   | 'brand'
   | 'presenter';
@@ -27,7 +28,7 @@ export const STUDIO_LAYERS_CATALOG: StudioLayerMeta[] = [
     subtitle: 'شريحة المقدمة والهوك — منفصلة تماماً عن السؤال الأول وصوته',
     scope: 'project',
     templateSectionId: 'introEnd',
-    zOrder: 11,
+    zOrder: 12,
   },
   {
     id: 'overlays',
@@ -35,7 +36,7 @@ export const STUDIO_LAYERS_CATALOG: StudioLayerMeta[] = [
     subtitle: 'شريط التقدم، مقياس الذكاء، لوحة النقاط، التفاعلات',
     scope: 'project',
     templateSectionId: 'timer',
-    zOrder: 10,
+    zOrder: 11,
   },
   {
     id: 'captions',
@@ -43,7 +44,7 @@ export const STUDIO_LAYERS_CATALOG: StudioLayerMeta[] = [
     subtitle: 'كلمات النطق المتزامنة أسفل الشاشة',
     scope: 'project',
     templateSectionId: 'question',
-    zOrder: 9,
+    zOrder: 10,
   },
   {
     id: 'brand',
@@ -52,7 +53,7 @@ export const STUDIO_LAYERS_CATALOG: StudioLayerMeta[] = [
     scope: 'project',
     draggableTarget: 'brand',
     templateSectionId: 'brand',
-    zOrder: 8,
+    zOrder: 9,
   },
   {
     id: 'presenter',
@@ -61,6 +62,15 @@ export const STUDIO_LAYERS_CATALOG: StudioLayerMeta[] = [
     scope: 'project',
     draggableTarget: 'presenter',
     templateSectionId: 'presenter',
+    zOrder: 8,
+  },
+  {
+    id: 'explanation',
+    label: 'طبقة المعلومة الإضافية',
+    subtitle: 'بطاقة الدليل والشرح عند كشف الإجابة (X / Y / العرض)',
+    scope: 'project',
+    draggableTarget: 'explanation',
+    templateSectionId: 'timer',
     zOrder: 7,
   },
   {
@@ -124,6 +134,8 @@ export function dragTargetToLayerId(target: DraggableLayerTarget): StudioLayerId
       return 'question';
     case 'options':
       return 'options';
+    case 'explanation':
+      return 'explanation';
     case 'timer':
       return 'timer';
     case 'brand':
@@ -142,6 +154,8 @@ export function isLayerHidden(
   switch (layerId) {
     case 'badge':
       return !template.showBadge;
+    case 'explanation':
+      return !template.showExplanationOnReveal;
     case 'timer':
       return template.timerStyle === 'none';
     case 'presenter':
@@ -166,7 +180,10 @@ export function toggleLayerVisibility(
   layerId: StudioLayerId
 ): TemplateSettings {
   const currentlyHidden =
-    layerId === 'badge' || layerId === 'captions' || layerId === 'introHook'
+    layerId === 'badge' ||
+    layerId === 'captions' ||
+    layerId === 'introHook' ||
+    layerId === 'explanation'
       ? isLayerHidden(template, layerId)
       : Boolean(template.hiddenLayers?.[layerId]);
   const nextHidden = !currentlyHidden;
@@ -185,6 +202,8 @@ export function toggleLayerVisibility(
 
   if (layerId === 'badge') {
     next.showBadge = !nextHidden;
+  } else if (layerId === 'explanation') {
+    next.showExplanationOnReveal = !nextHidden;
   } else if (layerId === 'captions') {
     next.showDynamicCaptions = !nextHidden;
   } else if (layerId === 'introHook') {
@@ -241,6 +260,14 @@ export function resetSingleLayerTransform(
         optionsStartY: DEFAULT_TEMPLATE.optionsStartY,
         optionsWidth: DEFAULT_TEMPLATE.optionsWidth,
       };
+    case 'explanation':
+      return {
+        ...template,
+        explanationX: undefined,
+        explanationY: undefined,
+        explanationWidth: undefined,
+        explanationOffsetY: DEFAULT_TEMPLATE.explanationOffsetY ?? 0,
+      };
     case 'timer':
       return {
         ...template,
@@ -264,9 +291,9 @@ export function resetSingleLayerTransform(
           ...template,
           aiPresenter: {
             ...template.aiPresenter,
-            placement: 'cornerBottomRight',
-            x: 82,
-            y: 78,
+            placement: 'bottomCenter',
+            x: 50,
+            y: 80,
             scale: 100,
           },
         };
@@ -274,8 +301,8 @@ export function resetSingleLayerTransform(
       return {
         ...template,
         presenterPlacement: DEFAULT_TEMPLATE.presenterPlacement,
-        presenterX: DEFAULT_TEMPLATE.presenterX ?? 84,
-        presenterY: DEFAULT_TEMPLATE.presenterY ?? 79,
+        presenterX: DEFAULT_TEMPLATE.presenterX ?? 50,
+        presenterY: DEFAULT_TEMPLATE.presenterY ?? 80,
         presenterScale: DEFAULT_TEMPLATE.presenterScale ?? 100,
       };
     case 'captions':
