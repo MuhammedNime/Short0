@@ -1,14 +1,14 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.quizpro.shortstudio3',
-  appName: 'استوديو كويز برو',
+  appId: 'com.quizforge.prostudio4',
+  appName: 'كويز فورج برو',
   webDir: 'dist',
   server: {
     androidScheme: 'https',
   },
   android: {
-    backgroundColor: '#0c0c0c',
+    backgroundColor: '#0b1530',
   },
 };
 

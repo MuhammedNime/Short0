@@ -74,24 +74,24 @@ jobs:
             const fs = require("fs");
             const c = fs.readFileSync("capacitor.config.ts", "utf8");
             const m = c.match(/appId:\s*[\x27"]([^\x27"]+)[\x27"]/);
-            console.log(m ? m[1] : "com.quizpro.shortstudio3");
+            console.log(m ? m[1] : "com.quizforge.prostudio4");
           ')
           APP_PKG_PATH=$(echo "$APP_ID" | tr "." "/")
           rm -rf android/app/src/main/java/com/getcapacitor
           mkdir -p "android/app/src/main/java/$APP_PKG_PATH"
-          sed -e "s/^package [^;]*;/package ${APP_ID};/" -e "s/com\.quizpro\.reelsstudio1/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio2/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio3/${APP_ID}/g" android-native/MainActivity.java > "android/app/src/main/java/$APP_PKG_PATH/MainActivity.java"
-          sed -e "s/^package [^;]*;/package ${APP_ID};/" -e "s/com\.quizpro\.reelsstudio1/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio2/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio3/${APP_ID}/g" android-native/BackgroundWorkService.java > "android/app/src/main/java/$APP_PKG_PATH/BackgroundWorkService.java"
+          sed -e "s/^package [^;]*;/package ${APP_ID};/" -e "s/com\.quizpro\.reelsstudio1/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio2/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio3/${APP_ID}/g" -e "s/com\.quizforge\.prostudio4/${APP_ID}/g" android-native/MainActivity.java > "android/app/src/main/java/$APP_PKG_PATH/MainActivity.java"
+          sed -e "s/^package [^;]*;/package ${APP_ID};/" -e "s/com\.quizpro\.reelsstudio1/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio2/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio3/${APP_ID}/g" -e "s/com\.quizforge\.prostudio4/${APP_ID}/g" android-native/BackgroundWorkService.java > "android/app/src/main/java/$APP_PKG_PATH/BackgroundWorkService.java"
           mkdir -p android/app/src/main/res/xml
           cp android-native/file_paths.xml android/app/src/main/res/xml/file_paths.xml
 
-          # Copy persistent fallback signing keystore so every build keeps the exact same signature
-          cp android-native/ci-sideload.p12 android/app/ci-sideload.p12
+          # Copy dedicated persistent signing keystore so every build keeps the exact same signature for clean in-place updates
+          cp android-native/quizforge-release.p12 android/app/quizforge-release.p12
 
           APP_ID="$APP_ID" RUN_NUM="${{ github.run_number }}" node -e '
             const fs = require("fs");
-            const appId = process.env.APP_ID || "com.quizpro.shortstudio3";
+            const appId = process.env.APP_ID || "com.quizforge.prostudio4";
             const runNum = parseInt(process.env.RUN_NUM || "1", 10) || 1;
-            const versionCode = 20000 + runNum;
+            const versionCode = 10000 + runNum;
 
             // 1. Patch AndroidManifest.xml with required permissions, optional hardware features, BackgroundWorkService, clean backup, and unique deep-link scheme
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
@@ -166,8 +166,8 @@ jobs:
             }
 
             if (!g.includes("signingConfigs")) {
-              const customKeyCheck = `System.getenv("ANDROID_KEYSTORE_PATH") && new File(System.getenv("ANDROID_KEYSTORE_PATH")).exists() && System.getenv("ANDROID_KEYSTORE_PASSWORD") && (System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("ANDROID_KEYSTORE_ALIAS"))`;
-              const signingBlock = `    signingConfigs {\n        debug {\n            enableV1Signing = true\n            enableV2Signing = true\n            if (${customKeyCheck}) {\n                storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))\n                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n                keyAlias (System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("ANDROID_KEYSTORE_ALIAS"))\n                keyPassword (System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD"))\n            } else {\n                storeType "PKCS12"\n                storeFile file("ci-sideload.p12")\n                storePassword "android"\n                keyAlias "quizpro"\n                keyPassword "android"\n            }\n        }\n        release {\n            enableV1Signing = true\n            enableV2Signing = true\n            if (${customKeyCheck}) {\n                storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))\n                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n                keyAlias (System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("ANDROID_KEYSTORE_ALIAS"))\n                keyPassword (System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD"))\n            } else {\n                storeType "PKCS12"\n                storeFile file("ci-sideload.p12")\n                storePassword "android"\n                keyAlias "quizpro"\n                keyPassword "android"\n            }\n        }\n    }\n    buildTypes {`;
+              const customKeyCheck = `System.getenv("QUIZFORGE_KEYSTORE_PATH") && new File(System.getenv("QUIZFORGE_KEYSTORE_PATH")).exists() && System.getenv("QUIZFORGE_KEYSTORE_PASSWORD") && System.getenv("QUIZFORGE_KEY_ALIAS")`;
+              const signingBlock = `    signingConfigs {\n        debug {\n            enableV1Signing = true\n            enableV2Signing = true\n            if (${customKeyCheck}) {\n                storeFile file(System.getenv("QUIZFORGE_KEYSTORE_PATH"))\n                storePassword System.getenv("QUIZFORGE_KEYSTORE_PASSWORD")\n                keyAlias System.getenv("QUIZFORGE_KEY_ALIAS")\n                keyPassword (System.getenv("QUIZFORGE_KEY_PASSWORD") ?: System.getenv("QUIZFORGE_KEYSTORE_PASSWORD"))\n            } else {\n                storeType "PKCS12"\n                storeFile file("quizforge-release.p12")\n                storePassword "quizforge2026"\n                keyAlias "quizforge"\n                keyPassword "quizforge2026"\n            }\n        }\n        release {\n            enableV1Signing = true\n            enableV2Signing = true\n            if (${customKeyCheck}) {\n                storeFile file(System.getenv("QUIZFORGE_KEYSTORE_PATH"))\n                storePassword System.getenv("QUIZFORGE_KEYSTORE_PASSWORD")\n                keyAlias System.getenv("QUIZFORGE_KEY_ALIAS")\n                keyPassword (System.getenv("QUIZFORGE_KEY_PASSWORD") ?: System.getenv("QUIZFORGE_KEYSTORE_PASSWORD"))\n            } else {\n                storeType "PKCS12"\n                storeFile file("quizforge-release.p12")\n                storePassword "quizforge2026"\n                keyAlias "quizforge"\n                keyPassword "quizforge2026"\n            }\n        }\n    }\n    buildTypes {`;
               g = g.replace("    buildTypes {", signingBlock);
               g = g.replace(
                 /buildTypes\s*\{\s*release\s*\{/,
@@ -177,18 +177,18 @@ jobs:
 
             fs.writeFileSync(gradlePath, g);
 
-            // 4. Match adaptive icon background color to dark obsidian app background (#0c0c0c)
+            // 4. Match adaptive icon background color to royal sapphire app background (#0b1530)
             const bgXmlPath = "android/app/src/main/res/values/ic_launcher_background.xml";
             if (fs.existsSync(bgXmlPath)) {
               let bg = fs.readFileSync(bgXmlPath, "utf8");
-              bg = bg.replace(/#[0-9a-fA-F]{6}/, "#0c0c0c");
+              bg = bg.replace(/#[0-9a-fA-F]{6}/, "#0b1530");
               fs.writeFileSync(bgXmlPath, bg);
             }
           '
 
-      - name: Copy app launcher icons & dark splash screens to Android resources
+      - name: Copy app launcher icons & new splash screens to Android resources
         run: |
-          # Install crisp obsidian-gold launcher icons at proper density sizes
+          # Install crisp royal-sapphire & cyan launcher icons at proper density sizes
           for spec in "mipmap-mdpi:48:108" "mipmap-hdpi:72:162" "mipmap-xhdpi:96:216" "mipmap-xxhdpi:144:324" "mipmap-xxxhdpi:192:432"; do
             dir="${spec%%:*}"
             rest="${spec#*:}"
@@ -206,7 +206,7 @@ jobs:
             fi
           done
 
-          # Replace default Capacitor splash screens with dark #0c0c0c obsidian studio background + centered logo
+          # Replace default Capacitor splash screens with new royal-sapphire studio backdrop + centered logo
           if command -v convert >/dev/null 2>&1; then
             for splash in android/app/src/main/res/drawable*/splash.png; do
               [ -f "$splash" ] || continue
@@ -216,7 +216,11 @@ jobs:
               min_dim=$(( w < h ? w : h ))
               icon_sz=$(( min_dim / 3 ))
               [ "$icon_sz" -lt 160 ] && icon_sz=160
-              convert -size "${w}x${h}" "xc:#0c0c0c" \( public/pwa-512x512.png -resize "${icon_sz}x${icon_sz}" \) -gravity center -composite -strip "PNG32:$splash"
+              if [ -f "public/android-splash-bg.jpg" ]; then
+                convert public/android-splash-bg.jpg -resize "${w}x${h}^" -gravity center -extent "${w}x${h}" \( public/pwa-512x512.png -resize "${icon_sz}x${icon_sz}" \) -gravity center -composite -strip "PNG32:$splash"
+              else
+                convert -size "${w}x${h}" "xc:#0b1530" \( public/pwa-512x512.png -resize "${icon_sz}x${icon_sz}" \) -gravity center -composite -strip "PNG32:$splash"
+              fi
             done
           fi
 
@@ -232,14 +236,14 @@ jobs:
       - name: Build Android Debug & Release APKs
         working-directory: android
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 || '' }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || '' }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || '' }}
+          QUIZFORGE_KEYSTORE_BASE64: ${{ secrets.QUIZFORGE_KEYSTORE_BASE64 || '' }}
+          QUIZFORGE_KEYSTORE_PASSWORD: ${{ secrets.QUIZFORGE_KEYSTORE_PASSWORD || '' }}
+          QUIZFORGE_KEY_ALIAS: ${{ secrets.QUIZFORGE_KEY_ALIAS || '' }}
+          QUIZFORGE_KEY_PASSWORD: ${{ secrets.QUIZFORGE_KEY_PASSWORD || '' }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > /tmp/release.keystore
-            export ANDROID_KEYSTORE_PATH="/tmp/release.keystore"
+          if [ -n "$QUIZFORGE_KEYSTORE_BASE64" ] && [ -n "$QUIZFORGE_KEYSTORE_PASSWORD" ] && [ -n "$QUIZFORGE_KEY_ALIAS" ]; then
+            printf '%s' "$QUIZFORGE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > /tmp/release.keystore
+            export QUIZFORGE_KEYSTORE_PATH="/tmp/release.keystore"
           fi
           chmod +x gradlew
           ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace
@@ -248,28 +252,28 @@ jobs:
       - name: Prepare & verify APK release files
         run: |
           mkdir -p release-apks
-          cp android/app/build/outputs/apk/debug/app-debug.apk release-apks/quizpro-reels-debug.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-apks/quizforge-pro-debug.apk
           if [ ! -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
             echo "ERROR: Signed app-release.apk was not generated!" >&2
             exit 1
           fi
-          cp android/app/build/outputs/apk/release/app-release.apk release-apks/quizpro-reels-release.apk
+          cp android/app/build/outputs/apk/release/app-release.apk release-apks/quizforge-pro-release.apk
 
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           BUILD_TOOLS_DIR="$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1 || true)"
           if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/zipalign" ]; then
-            "$BUILD_TOOLS_DIR/zipalign" -c -v 4 release-apks/quizpro-reels-release.apk >/dev/null
-            "$BUILD_TOOLS_DIR/zipalign" -c -v 4 release-apks/quizpro-reels-debug.apk >/dev/null
+            "$BUILD_TOOLS_DIR/zipalign" -c -v 4 release-apks/quizforge-pro-release.apk >/dev/null
+            "$BUILD_TOOLS_DIR/zipalign" -c -v 4 release-apks/quizforge-pro-debug.apk >/dev/null
           fi
           if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
-            "$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs release-apks/quizpro-reels-release.apk
-            "$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs release-apks/quizpro-reels-debug.apk
+            "$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs release-apks/quizforge-pro-release.apk
+            "$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs release-apks/quizforge-pro-debug.apk
           fi
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: quizpro-reels-apk
+          name: quizforge-pro-apk
           path: release-apks/*.apk
           retention-days: 30
 
@@ -290,9 +294,9 @@ jobs:
           tag_name: ${{ steps.release_meta.outputs.tag }}
           name: ${{ steps.release_meta.outputs.name }}
           body: |
-            تم بناء تطبيق **استوديو كويز برو (QuizPro Reels Studio)** تلقائياً (الإصدار `1.0.${{ github.run_number }}` · معرّف الحزمة `com.quizpro.shortstudio3`):
-            - **`quizpro-reels-release.apk`**: النسخة المعتمدة والموقّعة بتوقيع ثابت (v1+v2) للتثبيت المباشر على أندرويد.
-            - **`quizpro-reels-debug.apk`**: نسخة Debug للاختبار (بنفس مفتاح التوقيع).
+            تم بناء تطبيق **كويز فورج برو (QuizForge Pro)** بحزمة جديدة مستقلة وقابلة للتحديث (الإصدار `1.0.${{ github.run_number }}` · معرّف الحزمة `com.quizforge.prostudio4`):
+            - **`quizforge-pro-release.apk`**: النسخة المعتمدة والموقّعة بتوقيع ثابت (v1+v2) للتثبيت المباشر والتحديث المستمر فوق نفسها على أندرويد.
+            - **`quizforge-pro-debug.apk`**: نسخة Debug للاختبار.
           make_latest: true
           files: |
             release-apks/*.apk

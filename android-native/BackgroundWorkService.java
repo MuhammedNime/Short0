@@ -1,4 +1,4 @@
-package com.quizpro.shortstudio3;
+package com.quizforge.prostudio4;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -16,13 +16,13 @@ import android.os.PowerManager;
 import androidx.core.app.NotificationCompat;
 
 public class BackgroundWorkService extends Service {
-    public static final String ACTION_START_OR_UPDATE = "com.quizpro.shortstudio3.action.START_OR_UPDATE";
-    public static final String ACTION_STOP = "com.quizpro.shortstudio3.action.STOP";
+    public static final String ACTION_START_OR_UPDATE = "com.quizforge.prostudio4.action.START_OR_UPDATE";
+    public static final String ACTION_STOP = "com.quizforge.prostudio4.action.STOP";
     public static final String EXTRA_LABEL = "extra_label";
     public static final String EXTRA_PROGRESS = "extra_progress";
 
-    private static final String CHANNEL_BG_ID = "quizpro_background_work";
-    private static final String CHANNEL_DONE_ID = "quizpro_background_done";
+    private static final String CHANNEL_BG_ID = "quizforge_background_work";
+    private static final String CHANNEL_DONE_ID = "quizforge_background_done";
     private static final int NOTIFICATION_BG_ID = 4101;
     private static final int NOTIFICATION_DONE_ID = 4102;
 
@@ -123,7 +123,7 @@ public class BackgroundWorkService extends Service {
 
     private Notification buildProgressNotification(String label, int progressPct) {
         NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_BG_ID)
-                .setContentTitle("استوديو كويز برو")
+                .setContentTitle("كويز فورج برو")
                 .setContentText(label)
                 .setSmallIcon(android.R.drawable.stat_sys_download)
                 .setOngoing(true)

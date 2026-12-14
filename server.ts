@@ -6049,6 +6049,7 @@ ${avoidBlock}
     const rawAppRedirect =
       typeof req.query.appRedirect === 'string' ? req.query.appRedirect.trim() : '';
     const appRedirect =
+      rawAppRedirect.startsWith('com.quizforge.prostudio4://youtube-auth') ||
       rawAppRedirect.startsWith('com.quizpro.shortstudio3://youtube-auth') ||
       rawAppRedirect.startsWith('com.quizpro.shortstudio2://youtube-auth') ||
       rawAppRedirect.startsWith('com.quizpro.reelsstudio1://youtube-auth')
@@ -6110,7 +6111,8 @@ ${avoidBlock}
         }
         if (
           verified.appRedirect &&
-          (verified.appRedirect.startsWith('com.quizpro.shortstudio3://youtube-auth') ||
+          (verified.appRedirect.startsWith('com.quizforge.prostudio4://youtube-auth') ||
+            verified.appRedirect.startsWith('com.quizpro.shortstudio3://youtube-auth') ||
             verified.appRedirect.startsWith('com.quizpro.shortstudio2://youtube-auth') ||
             verified.appRedirect.startsWith('com.quizpro.reelsstudio1://youtube-auth'))
         ) {

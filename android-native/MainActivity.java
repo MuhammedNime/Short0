@@ -1,4 +1,4 @@
-package com.quizpro.shortstudio3;
+package com.quizforge.prostudio4;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -206,8 +206,8 @@ public class MainActivity extends BridgeActivity {
         Uri data = intent.getData();
         if (data == null) return;
         if ((getPackageName().equals(data.getScheme())
-                || "com.quizpro.shortstudio3".equals(data.getScheme())
-                || "com.quizpro.shortstudio2".equals(data.getScheme()))
+                || "com.quizforge.prostudio4".equals(data.getScheme())
+                || "com.quizpro.shortstudio3".equals(data.getScheme()))
                 && "youtube-auth".equals(data.getHost())) {
             pendingYouTubeAuthUrl = data.toString();
             flushPendingYouTubeAuth();
