@@ -412,6 +412,7 @@ export async function resolveIdbAssetArrayBuffer(pointer: string): Promise<Array
 export async function offloadProjectMediaBlobs(project: QuizProject): Promise<QuizProject> {
   const tpl = { ...project.template };
   tpl.customBgDataUrl = await offloadDataUrl(tpl.customBgDataUrl);
+  tpl.customBgVideoDataUrl = await offloadDataUrl(tpl.customBgVideoDataUrl);
   tpl.brandLogoDataUrl = await offloadDataUrl(tpl.brandLogoDataUrl);
   tpl.presenterPhotoDataUrl = await offloadDataUrl(tpl.presenterPhotoDataUrl);
   if (tpl.introHookAudio?.dataUrl) {
@@ -572,6 +573,7 @@ export async function hydrateProjectMedia(project: QuizProject): Promise<QuizPro
   const cache = new Map<string, string>();
   const tpl = { ...project.template };
   tpl.customBgDataUrl = await hydrateDataUrl(tpl.customBgDataUrl, cache);
+  tpl.customBgVideoDataUrl = await hydrateDataUrl(tpl.customBgVideoDataUrl, cache);
   tpl.brandLogoDataUrl = await hydrateDataUrl(tpl.brandLogoDataUrl, cache);
   tpl.presenterPhotoDataUrl = await hydrateDataUrl(tpl.presenterPhotoDataUrl, cache);
   if (tpl.introHookAudio?.dataUrl) {
@@ -1155,6 +1157,13 @@ function sanitizeSlide(raw: Partial<QuestionSlide> | null | undefined, idx: numb
       typeof raw?.secondaryQuestion === 'string' ? raw.secondaryQuestion : undefined,
     secondaryExplanation:
       typeof raw?.secondaryExplanation === 'string' ? raw.secondaryExplanation : undefined,
+    thinkingDuration:
+      raw?.thinkingDuration !== undefined &&
+      raw?.thinkingDuration !== null &&
+      Number.isFinite(Number(raw.thinkingDuration)) &&
+      Number(raw.thinkingDuration) >= 1
+        ? Math.max(1, Math.min(60, Math.round(Number(raw.thinkingDuration) * 10) / 10))
+        : undefined,
   };
 }
 
@@ -1712,6 +1721,25 @@ export function normalizeLoadedProject(
       typeof mergedTemplate.endQrLabel === 'string' && mergedTemplate.endQrLabel.trim()
         ? mergedTemplate.endQrLabel
         : DEFAULT_TEMPLATE.endQrLabel,
+    customBgVideoDataUrl:
+      typeof mergedTemplate.customBgVideoDataUrl === 'string' && mergedTemplate.customBgVideoDataUrl.trim()
+        ? mergedTemplate.customBgVideoDataUrl
+        : undefined,
+    customBgVideoName:
+      typeof mergedTemplate.customBgVideoName === 'string'
+        ? mergedTemplate.customBgVideoName
+        : undefined,
+    roundThemeShift: Boolean(mergedTemplate.roundThemeShift),
+    roundThemeInterval: Math.max(2, Math.min(15, Math.round(sanitizeNumber(mergedTemplate.roundThemeInterval, 5)))),
+    roundDividerBanner: Boolean(mergedTemplate.roundDividerBanner),
+    questionKaraokeHighlight: Boolean(mergedTemplate.questionKaraokeHighlight),
+    questionKaraokeColor:
+      typeof mergedTemplate.questionKaraokeColor === 'string' && mergedTemplate.questionKaraokeColor.trim()
+        ? mergedTemplate.questionKaraokeColor
+        : '#FACC15',
+    imageSmartBackdrop: Boolean(mergedTemplate.imageSmartBackdrop),
+    imageCinematicZoom: Boolean(mergedTemplate.imageCinematicZoom),
+    correctRevealSheen: Boolean(mergedTemplate.correctRevealSheen),
     aiPresenter:
       mergedTemplate.aiPresenter &&
       typeof mergedTemplate.aiPresenter === 'object' &&
@@ -1908,6 +1936,8 @@ export function normalizeLoadedProject(
     ...(result.storySettings && typeof result.storySettings === 'object'
       ? result.storySettings
       : {}),
+    autoCameraCuts: Boolean(result.storySettings?.autoCameraCuts),
+    cinematicLetterbox: Boolean(result.storySettings?.cinematicLetterbox),
   };
 
   return {

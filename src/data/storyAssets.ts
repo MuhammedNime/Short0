@@ -124,6 +124,8 @@ export const DEFAULT_STORY_CINEMA_SETTINGS: StoryCinemaSettings = {
   endCardDuration: 2.2,
   sceneTitleHold: 0.35,
   lineGap: 0.2,
+  autoCameraCuts: false,
+  cinematicLetterbox: false,
 };
 
 export function createDefaultStoryCharacters(): StoryCharacterProfile[] {

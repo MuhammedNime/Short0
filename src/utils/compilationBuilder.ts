@@ -457,7 +457,7 @@ export function sliceLongformIntoShorts(
     optionFontSize: Math.min(40, Math.max(30, tpl.optionFontSize || 34)),
     timerY: 41,
     dynamicCaptionY: 85,
-    showDynamicCaptions: true,
+    showDynamicCaptions: false,
     showVideoProgressBar: true,
     showEndCard: true,
   });
@@ -514,12 +514,12 @@ export function sliceLongformIntoShorts(
       template: {
         ...adaptTemplate(cloned.template),
         showIntroHook: true,
-        introHookStyle: 'instantViral',
+        introHookStyle: 'card',
         introHookText:
           groupSize >= 3
             ? `تحدي ${shortNum} من ${totalShorts} 🔥 هل تجتاز اللغز الأخير؟`
             : `لغز سريع #${shortNum} ⚡ اختبر ذكاءك في ثوانٍ!`,
-        introHookDuration: 1.4,
+        introHookDuration: 1.6,
         endCardText: isFinalChunk
           ? 'انتهت السلسلة! كم لغزاً حلّيت؟ 🏆'
           : `شاهد الشورتس #${shortNum + 1} الآن للمزيد! ⏭️`,

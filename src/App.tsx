@@ -2417,6 +2417,10 @@ export default function App({
                   onUpdateTemplate={(nextTemplate) =>
                     updateProject((prev) => ({ ...prev, template: nextTemplate }), true)
                   }
+                  timing={project.timing}
+                  onUpdateTiming={(nextTiming) =>
+                    updateProject((prev) => ({ ...prev, timing: nextTiming }), true)
+                  }
                   onSelectSlide={setActiveSlideIndex}
                   onUpdateSlide={handleUpdateSlide}
                   onAddSlide={handleAddSlide}

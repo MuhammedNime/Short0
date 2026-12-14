@@ -213,7 +213,7 @@ export const BatchShortsFactoryModal: React.FC<BatchShortsFactoryModalProps> = (
   const [inheritChannelIdentity, setInheritChannelIdentity] = useState(true);
   const [enablePresenter, setEnablePresenter] = useState(true);
   const [presenterStyle, setPresenterStyle] = useState<PresenterStyle>('stylized3d');
-  const [escalatingSpeed, setEscalatingSpeed] = useState(true);
+  const [escalatingSpeed, setEscalatingSpeed] = useState(false);
   const [enableFlashTeaser, setEnableFlashTeaser] = useState(true);
   const [enableScoreboard, setEnableScoreboard] = useState(true);
 

@@ -2382,7 +2382,9 @@ class SoundEngine {
 
     const introDur = getIntroHookDuration(template, timing);
     const hasInstantHookSfx = Boolean(
-      template?.showIntroHook && template?.introHookStyle === 'instantViral'
+      !template?.hiddenLayers?.introHook &&
+        template?.showIntroHook &&
+        template?.introHookStyle === 'instantViral'
     );
     if ((introDur > 0 || hasInstantHookSfx) && activeSlides.length > 0) {
       const endBound = hasInstantHookSfx

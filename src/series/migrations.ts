@@ -61,7 +61,7 @@ export const DEFAULT_BRAND_PRESET: BrandPreset = {
     ctaText: 'اشترك وشاركنا رأيك في التعليقات',
   },
   subtitleStyle: {
-    enabled: true,
+    enabled: false,
     style: 'pillKaraoke',
     yPct: 82,
   },

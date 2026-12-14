@@ -34,6 +34,7 @@ import {
   preloadTimerVideo,
   pruneRendererCaches,
   renderQuizFrame,
+  seekTemplateBgVideoForExportFrame,
 } from './quizRenderer';
 import { preloadStoryAssets, renderStoryFrame } from './storyRenderer';
 import {
@@ -351,7 +352,9 @@ function buildScheduledAudioPlan(
   const voiceRate = getVoiceSpeedRate(timing);
   const introDur = getIntroHookDuration(template, timing);
   const hasInstantHookSfx = Boolean(
-    template?.showIntroHook && template?.introHookStyle === 'instantViral'
+    !template?.hiddenLayers?.introHook &&
+      template?.showIntroHook &&
+      template?.introHookStyle === 'instantViral'
   );
   if ((introDur > 0 || hasInstantHookSfx) && slides.length > 0) {
     const firstSlideStart = schedules[0]?.startTime ?? introDur;
@@ -1407,6 +1410,9 @@ async function encodeWithWebCodecsPlan(
           if (renderFrameOverride) {
             renderFrameOverride(outputCtx, frameTime);
           } else {
+            if (sTemplate.backgroundType === 'video' && sTemplate.customBgVideoDataUrl) {
+              await seekTemplateBgVideoForExportFrame(frameTime, sTemplate);
+            }
             if (sTemplate.aiPresenter?.enabled && sTemplate.aiPresenter?.mediaKey) {
               await seekAiPresenterVideoForExportFrame(frameTime, sSlides, sTemplate, timing, sAudio);
             }

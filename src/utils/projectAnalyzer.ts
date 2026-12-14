@@ -93,13 +93,13 @@ export function analyzeProjectBeforeExport(project: QuizProject): ProjectAnalysi
       detail: 'أقل من ثانيتين لا يمنح المشاهد وقتاً كافياً لقراءة الخيارات والمشاركة في التعليقات.',
       fixable: true,
     });
-  } else if (project.timing.thinkingDuration > 9) {
+  } else if (project.timing.thinkingDuration > 15) {
     issues.push({
       id: 'thinking-too-long',
       severity: 'warn',
       category: 'timing',
-      title: `مهلة التفكير طويلة نسبياً (${project.timing.thinkingDuration.toFixed(1)} ث)`,
-      detail: 'في الفيديوهات القصيرة يُفضل مؤقت بين 3.5 إلى 6 ثوانٍ للحفاظ على الإيقاع السريع.',
+      title: `مهلة التفكير طويلة جداً (${project.timing.thinkingDuration.toFixed(1)} ث)`,
+      detail: 'أكثر من 15 ثانية قد يبطئ إيقاع الفيديو؛ يُفضل ضبط العداد بين 3 و12 ثانية.',
       fixable: true,
     });
   }
@@ -246,8 +246,8 @@ export function applyAnalyzerAutoFixes(project: QuizProject): QuizProject {
   }
   if (nextTiming.thinkingDuration < 2.2) {
     nextTiming.thinkingDuration = 4;
-  } else if (nextTiming.thinkingDuration > 9) {
-    nextTiming.thinkingDuration = 6;
+  } else if (nextTiming.thinkingDuration > 15) {
+    nextTiming.thinkingDuration = 10;
   }
 
   const nextTemplate = { ...project.template };

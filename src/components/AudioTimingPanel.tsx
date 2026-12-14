@@ -1225,9 +1225,9 @@ export const AudioTimingPanel: React.FC<AudioTimingPanelProps> = ({
             },
             {
               key: 'thinkingDuration' as const,
-              label: 'مدة العداد في المنتصف (5 ث لعداد الفيديو)',
+              label: 'مدة العد التنازلي قبل الجواب (بالثواني)',
               min: 1.0,
-              max: 20.0,
+              max: 30.0,
               step: 0.5,
             },
             {
@@ -1252,25 +1252,75 @@ export const AudioTimingPanel: React.FC<AudioTimingPanelProps> = ({
               step: 0.1,
             },
           ].map((item) => (
-            <label key={item.key} className="flex flex-col gap-1">
-              <div className="flex items-center justify-between text-xs text-[var(--ptxt)]">
-                <span>{item.label}</span>
-                <span className="font-mono-nums text-[#00B050] dark:text-[#6ee7b7] font-bold">
-                  {(timing[item.key] ?? 0).toFixed(2)} ث
-                </span>
-              </div>
-              <input
-                type="range"
-                min={item.min}
-                max={item.max}
-                step={item.step}
-                value={timing[item.key] ?? 0}
-                onChange={(e) =>
-                  patchTiming({ [item.key]: parseFloat(e.target.value) })
-                }
-                className="w-full"
-              />
-            </label>
+            <div key={item.key} className="flex flex-col gap-1.5">
+              <label className="flex flex-col gap-1">
+                <div className="flex items-center justify-between text-xs text-[var(--ptxt)]">
+                  <span>{item.label}</span>
+                  <span className="font-mono-nums text-[#00B050] dark:text-[#6ee7b7] font-bold">
+                    {(timing[item.key] ?? 0).toFixed(item.key === 'thinkingDuration' ? 1 : 2)} ث
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={item.min}
+                  max={item.max}
+                  step={item.step}
+                  value={Math.min(item.max, timing[item.key] ?? 0)}
+                  onChange={(e) => {
+                    const val = parseFloat(e.target.value);
+                    patchTiming(
+                      item.key === 'thinkingDuration'
+                        ? { thinkingDuration: val, escalatingSpeed: false }
+                        : { [item.key]: val }
+                    );
+                  }}
+                  className="w-full"
+                />
+              </label>
+              {item.key === 'thinkingDuration' && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {[3, 5, 7, 10, 12, 15].map((sec) => {
+                    const active = Math.abs((timing.thinkingDuration ?? 5) - sec) < 0.05;
+                    return (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() =>
+                          patchTiming({ thinkingDuration: sec, escalatingSpeed: false })
+                        }
+                        className={`px-2 py-1 rounded-lg border text-[10.5px] font-extrabold font-mono-nums cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#00B050] border-[#00B050] text-white'
+                            : 'bg-[var(--surface)] border-[var(--pline)] text-[var(--ptxt)] hover:border-[#00B050]'
+                        }`}
+                      >
+                        {sec} ث
+                      </button>
+                    );
+                  })}
+                  <label className="mr-auto flex items-center gap-1 text-[10.5px] text-[var(--pmuted)]">
+                    <span>أو رقم:</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={60}
+                      step={1}
+                      value={Math.round(timing.thinkingDuration ?? 5)}
+                      onChange={(e) => {
+                        const raw = parseFloat(e.target.value);
+                        if (!Number.isFinite(raw)) return;
+                        patchTiming({
+                          thinkingDuration: Math.max(1, Math.min(60, raw)),
+                          escalatingSpeed: false,
+                        });
+                      }}
+                      className="w-14 px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--pline)] text-center text-[11px] font-bold font-mono-nums text-[var(--ptxt)] focus:border-[#00B050] focus:outline-none"
+                    />
+                    <span>ث</span>
+                  </label>
+                </div>
+              )}
+            </div>
           ))}
         </div>
 

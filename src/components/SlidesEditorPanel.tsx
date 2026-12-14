@@ -25,6 +25,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Split,
+  Timer,
   Trash2,
   TrendingUp,
   Upload,
@@ -85,6 +86,7 @@ import {
   SlideOptionImage,
   SlideType,
   TemplateSettings,
+  TimingSettings,
   VIRAL_GAME_OPTIONS,
   WORKSPACE_TYPES,
   createStarterSlideForType,
@@ -108,6 +110,8 @@ interface SlidesEditorPanelProps {
   onAiVoiceChange: (voice: AiVoiceName) => void;
   template?: TemplateSettings;
   onUpdateTemplate?: (next: TemplateSettings) => void;
+  timing?: TimingSettings;
+  onUpdateTiming?: (next: TimingSettings) => void;
   onSelectSlide: (idx: number) => void;
   onUpdateSlide: (idx: number, updated: QuestionSlide) => void;
   onAddSlide: () => void;
@@ -162,6 +166,8 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
   onAiVoiceChange,
   template,
   onUpdateTemplate,
+  timing,
+  onUpdateTiming,
   onSelectSlide,
   onUpdateSlide,
   onAddSlide,
@@ -1386,6 +1392,57 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
         )}
 
         <div className="flex items-stretch gap-2.5 overflow-x-auto pb-1.5">
+          {template?.showIntroHook && onUpdateTemplate && (
+            <div className="min-w-[164px] max-w-[196px] flex flex-col justify-between gap-1.5 p-2.5 rounded-xl border border-amber-500/45 bg-amber-500/[0.08] text-right shrink-0">
+              <div className="flex items-center justify-between gap-1">
+                <span className="text-[11px] font-extrabold text-amber-300 truncate">
+                  🎬 مقدمة / هوك
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('warning');
+                    onUpdateTemplate({
+                      ...template,
+                      showIntroHook: false,
+                      introHookAudio: undefined,
+                    });
+                  }}
+                  title="حذف الهوك فقط دون حذف السؤال الأول"
+                  aria-label="حذف الهوك فقط"
+                  className="p-0.5 rounded text-amber-300/80 hover:text-rose-400 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <div className="text-[11px] text-[var(--ptxt)] truncate leading-snug">
+                {(template.introHookText || '').trim() || 'مقدمة تشويقية'}
+              </div>
+              <div className="flex items-center justify-between gap-1 text-[10px]">
+                <span className="text-amber-300/90 font-bold truncate">
+                  {template.introHookStyle === 'instantViral'
+                    ? 'مدمج فوق س1 (0ث)'
+                    : `مستقلة · ${(template.introHookDuration ?? 1.8).toFixed(1)}ث`}
+                </span>
+                {template.introHookStyle === 'instantViral' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      onUpdateTemplate({
+                        ...template,
+                        introHookStyle: 'card',
+                        introHookDuration: Math.max(1.5, template.introHookDuration ?? 1.8),
+                      });
+                    }}
+                    className="px-1.5 py-0.5 rounded bg-[#00B050]/20 border border-[#00B050]/45 text-[#6ee7b7] font-bold cursor-pointer shrink-0"
+                  >
+                    فصل
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {slides.map((s, idx) => {
             const qSearch = slideSearchQuery.trim().toLowerCase();
             if (qSearch) {
@@ -1524,6 +1581,14 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
                     <>
                       <span aria-hidden="true">·</span>
                       <span className="text-[var(--gold)]">صورة</span>
+                    </>
+                  )}
+                  {(s.thinkingDuration ?? 0) > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-[#00B050] dark:text-[#6ee7b7] font-mono-nums font-bold">
+                        {s.thinkingDuration}ث
+                      </span>
                     </>
                   )}
                 </div>
@@ -4569,6 +4634,96 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
             />
           </div>
         </div>
+
+        {!isNarrativeMode && (
+          <div className="flex flex-col gap-2 p-2.5 rounded-xl border border-[#00B050]/35 bg-[#00B050]/[0.05]">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-[var(--ptxt)]">
+                <Timer className="w-3.5 h-3.5 text-[#00B050]" />
+                <span>عداد الثواني قبل الجواب (لهذا السؤال)</span>
+              </div>
+              <span className="text-[11px] font-extrabold font-mono-nums text-[#00B050] dark:text-[#6ee7b7]">
+                {activeSlide.thinkingDuration
+                  ? `${activeSlide.thinkingDuration} ث (مخصص)`
+                  : `افتراضي المشروع (${timing?.thinkingDuration ?? 5} ث)`}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  onUpdateSlide(activeIndex, { ...activeSlide, thinkingDuration: undefined });
+                }}
+                className={`px-2 py-1 rounded-lg border text-[10.5px] font-bold cursor-pointer ${
+                  !activeSlide.thinkingDuration
+                    ? 'bg-[#00B050] border-[#00B050] text-white'
+                    : 'bg-[var(--panel)] border-[var(--pline)] text-[var(--pmuted)] hover:text-[var(--ptxt)]'
+                }`}
+              >
+                افتراضي ({timing?.thinkingDuration ?? 5}ث)
+              </button>
+              {[3, 5, 7, 10, 12, 15].map((sec) => {
+                const isSelected = activeSlide.thinkingDuration === sec;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      onUpdateSlide(activeIndex, { ...activeSlide, thinkingDuration: sec });
+                    }}
+                    className={`px-2 py-1 rounded-lg border text-[10.5px] font-extrabold font-mono-nums cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#00B050] border-[#00B050] text-white'
+                        : 'bg-[var(--panel)] border-[var(--pline)] text-[var(--ptxt)] hover:border-[#00B050]'
+                    }`}
+                  >
+                    {sec}ث
+                  </button>
+                );
+              })}
+              <label className="mr-auto flex items-center gap-1 text-[10.5px] text-[var(--pmuted)]">
+                <span>رقم:</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  step={1}
+                  value={activeSlide.thinkingDuration ?? timing?.thinkingDuration ?? 5}
+                  onChange={(e) => {
+                    const raw = parseFloat(e.target.value);
+                    if (!Number.isFinite(raw)) return;
+                    onUpdateSlide(activeIndex, {
+                      ...activeSlide,
+                      thinkingDuration: Math.max(1, Math.min(60, raw)),
+                    });
+                  }}
+                  className="w-12 px-1.5 py-0.5 rounded-lg bg-[var(--panel)] border border-[var(--pline)] text-center text-[11px] font-bold font-mono-nums text-[var(--ptxt)] focus:border-[#00B050] focus:outline-none"
+                />
+                <span>ث</span>
+              </label>
+            </div>
+            {onUpdateTiming && timing && activeSlide.thinkingDuration && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    triggerHaptic('selection');
+                    onUpdateTiming({
+                      ...timing,
+                      thinkingDuration: activeSlide.thinkingDuration!,
+                      escalatingSpeed: false,
+                    });
+                  }}
+                  className="text-[10.5px] font-bold text-[#00B050] dark:text-[#6ee7b7] hover:underline cursor-pointer"
+                >
+                  تطبيق {activeSlide.thinkingDuration} ث على كل أسئلة المشروع ✓
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {!isNarrativeMode && (
           <label className="flex items-start justify-between gap-2.5 p-2.5 rounded-xl border border-amber-500/35 bg-amber-950/20 cursor-pointer">

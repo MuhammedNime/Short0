@@ -161,7 +161,9 @@ export function collectSoundEventsInInterval(
   const voiceRate = getVoiceSpeedRate(timing);
 
   const hasInstantHookSfx = Boolean(
-    template?.showIntroHook && template?.introHookStyle === 'instantViral'
+    !template?.hiddenLayers?.introHook &&
+      template?.showIntroHook &&
+      template?.introHookStyle === 'instantViral'
   );
   if ((introDur > 0 || hasInstantHookSfx) && prevTime < 0 && currTime >= 0) {
     const firstSlideStart = schedules[0]?.startTime ?? introDur;
@@ -712,6 +714,9 @@ function isColorDark(hex: string, dimOpacity = 0): boolean {
 }
 
 function isBackgroundDark(template: TemplateSettings): boolean {
+  if (template.backgroundType === 'video') {
+    return true;
+  }
   if (template.backgroundType === 'color') {
     return isColorDark(template.solidBgColor || '#0c0c0c', template.bgDimOpacity);
   }
@@ -1296,6 +1301,88 @@ function getSplitScreenVideoElement(src?: string): HTMLVideoElement | null {
   return vid;
 }
 
+const templateBgVideoElementCache = new Map<string, HTMLVideoElement>();
+function getTemplateBgVideoElement(src?: string): HTMLVideoElement | null {
+  const clean = (src || '').trim();
+  if (!clean || typeof document === 'undefined') return null;
+  let vid = templateBgVideoElementCache.get(clean);
+  if (!vid) {
+    vid = document.createElement('video');
+    vid.src = clean;
+    vid.muted = true;
+    vid.loop = true;
+    vid.playsInline = true;
+    vid.preload = 'auto';
+    vid.crossOrigin = 'anonymous';
+    templateBgVideoElementCache.set(clean, vid);
+  }
+  return vid;
+}
+
+export async function seekTemplateBgVideoForExportFrame(
+  globalTime: number,
+  template: TemplateSettings
+): Promise<void> {
+  if (template.backgroundType !== 'video' || !template.customBgVideoDataUrl) return;
+  const vid = getTemplateBgVideoElement(template.customBgVideoDataUrl);
+  if (!vid) return;
+
+  if (vid.readyState < 2) {
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        vid.removeEventListener('loadeddata', finish);
+        vid.removeEventListener('canplay', finish);
+        vid.removeEventListener('error', finish);
+        window.clearTimeout(tId);
+        resolve();
+      };
+      const tId = window.setTimeout(finish, 1800);
+      vid.addEventListener('loadeddata', finish);
+      vid.addEventListener('canplay', finish);
+      vid.addEventListener('error', finish);
+      try {
+        vid.load();
+      } catch {
+        finish();
+      }
+    });
+  }
+
+  const dur = Number.isFinite(vid.duration) && vid.duration > 0.15 ? vid.duration : 0;
+  if (dur <= 0) return;
+  const targetT = ((globalTime % dur) + dur) % dur;
+  if (Math.abs(vid.currentTime - targetT) <= 0.025) return;
+
+  try {
+    if (!vid.paused) vid.pause();
+  } catch {
+    // ignore
+  }
+
+  await new Promise<void>((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      vid.removeEventListener('seeked', finish);
+      vid.removeEventListener('error', finish);
+      window.clearTimeout(tId);
+      resolve();
+    };
+    const tId = window.setTimeout(finish, 260);
+    vid.addEventListener('seeked', finish);
+    vid.addEventListener('error', finish);
+    try {
+      vid.currentTime = targetT;
+    } catch {
+      finish();
+    }
+  });
+}
+
 function drawImageWithFit(
   ctx: CanvasRenderingContext2D,
   img: CanvasImageSource,
@@ -1520,6 +1607,125 @@ function drawBlurredChallengeImage(
   }
 }
 
+function drawEnhancedStageImageFrame(
+  ctx: CanvasRenderingContext2D,
+  template: TemplateSettings,
+  slideImg: HTMLImageElement | null,
+  revealSlideImg: HTMLImageElement | null,
+  isRevealed: boolean,
+  revealImgFade: number,
+  revealElapsed: number,
+  localTime: number,
+  slideDuration: number,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  activeBlur: number,
+  mysteryAlpha: number,
+  fontStack: string,
+  imgFit: ImageFitMode,
+  imgMode: ImageChallengeMode,
+  challengeRevealProg: number
+): void {
+  const activeBackdropImg =
+    isRevealed && revealSlideImg && revealImgFade > 0.5 ? revealSlideImg : slideImg ?? revealSlideImg;
+
+  if (template.imageSmartBackdrop && activeBackdropImg) {
+    const natBW = activeBackdropImg.naturalWidth || activeBackdropImg.width || 1;
+    const natBH = activeBackdropImg.naturalHeight || activeBackdropImg.height || 1;
+    ctx.save();
+    ctx.translate(x + w / 2, y + h / 2);
+    ctx.scale(1.18, 1.18);
+    if (typeof document !== 'undefined') {
+      if (!blurPassCanvasA) blurPassCanvasA = document.createElement('canvas');
+      const sw = Math.max(12, Math.round(w / 10));
+      const sh = Math.max(12, Math.round(h / 10));
+      blurPassCanvasA.width = sw;
+      blurPassCanvasA.height = sh;
+      const bctx = blurPassCanvasA.getContext('2d');
+      if (bctx) {
+        bctx.imageSmoothingEnabled = true;
+        bctx.imageSmoothingQuality = 'high';
+        bctx.clearRect(0, 0, sw, sh);
+        drawImageWithFit(bctx, activeBackdropImg, natBW, natBH, 0, 0, sw, sh, 'cover');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(blurPassCanvasA, -w / 2, -h / 2, w, h);
+      } else {
+        drawImageWithFit(ctx, activeBackdropImg, natBW, natBH, -w / 2, -h / 2, w, h, 'cover');
+      }
+    } else {
+      drawImageWithFit(ctx, activeBackdropImg, natBW, natBH, -w / 2, -h / 2, w, h, 'cover');
+    }
+    ctx.fillStyle = 'rgba(6, 10, 22, 0.36)';
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+    ctx.restore();
+  }
+
+  const useKbZoom = Boolean(template.imageCinematicZoom) && imgMode === 'normal';
+  const kbScale = useKbZoom
+    ? 1 + 0.08 * clamp01(localTime / Math.max(2, slideDuration))
+    : 1;
+
+  ctx.save();
+  if (useKbZoom && kbScale > 1.0005) {
+    ctx.translate(x + w / 2, y + h / 2);
+    ctx.scale(kbScale, kbScale);
+    ctx.translate(-(x + w / 2), -(y + h / 2));
+  }
+
+  if (slideImg) {
+    drawBlurredChallengeImage(
+      ctx,
+      slideImg,
+      x,
+      y,
+      w,
+      h,
+      activeBlur,
+      mysteryAlpha,
+      fontStack,
+      imgFit,
+      imgMode,
+      challengeRevealProg
+    );
+  }
+  if (isRevealed && revealSlideImg && revealImgFade > 0.01) {
+    ctx.save();
+    ctx.globalAlpha *= revealImgFade;
+    drawBlurredChallengeImage(
+      ctx,
+      revealSlideImg,
+      x,
+      y,
+      w,
+      h,
+      0,
+      0,
+      fontStack,
+      imgFit,
+      'normal',
+      1
+    );
+    ctx.restore();
+  }
+  ctx.restore();
+
+  if (template.imageCinematicZoom && isRevealed && revealSlideImg && revealElapsed < 0.85) {
+    const shT = clamp01(revealElapsed / 0.72);
+    const sweepX = x - w * 0.3 + (w * 1.6) * easeOutCubic(shT);
+    const shGrad = ctx.createLinearGradient(sweepX - 75, y, sweepX + 75, y + h);
+    shGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+    shGrad.addColorStop(0.5, `rgba(255, 255, 255, ${(0.38 * Math.sin(shT * Math.PI)).toFixed(3)})`);
+    shGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.save();
+    ctx.fillStyle = shGrad;
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+  }
+}
+
 function loadImageCached(src: string): Promise<HTMLImageElement | null> {
   if (!src) return Promise.resolve(null);
   const cached = imageCache.get(src);
@@ -1601,6 +1807,35 @@ export async function preloadTemplateBackground(
           }
         }
       }
+    }
+  }
+
+  if (template.backgroundType === 'video' && template.customBgVideoDataUrl) {
+    const vid = getTemplateBgVideoElement(template.customBgVideoDataUrl);
+    if (vid && vid.readyState < 2) {
+      tasks.push(
+        new Promise<void>((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            vid.removeEventListener('loadeddata', finish);
+            vid.removeEventListener('canplay', finish);
+            vid.removeEventListener('error', finish);
+            window.clearTimeout(tId);
+            resolve();
+          };
+          const tId = window.setTimeout(finish, 2400);
+          vid.addEventListener('loadeddata', finish);
+          vid.addEventListener('canplay', finish);
+          vid.addEventListener('error', finish);
+          try {
+            vid.load();
+          } catch {
+            finish();
+          }
+        })
+      );
     }
   }
 
@@ -2362,12 +2597,77 @@ function drawCachedBackdrop(
   globalTime: number,
   W: number,
   H: number,
-  tensionInfo?: BackgroundTensionInfo
+  tensionInfo?: BackgroundTensionInfo,
+  isPreview = true
 ): void {
-  const bgImg = template.backgroundType !== 'color' ? getLoadedBackgroundImage(template) : null;
-  const imgSrc = bgImg ? getTemplateBgSrc(template) : '';
+  const motion: BackgroundMotion = template.bgMotion || 'none';
   const bgFilter: BackgroundFilterId = template.bgFilter || 'none';
   const bgFilterIntensity = clamp01(template.bgFilterIntensity ?? 0.65);
+
+  if (template.backgroundType === 'video' && template.customBgVideoDataUrl) {
+    ctx.fillStyle = template.solidBgColor || '#0c0c0c';
+    ctx.fillRect(0, 0, W, H);
+    const vid = getTemplateBgVideoElement(template.customBgVideoDataUrl);
+    if (vid && vid.readyState >= 2 && vid.videoWidth > 0) {
+      const vDur = Number.isFinite(vid.duration) && vid.duration > 0.2 ? vid.duration : 10;
+      const targetT = ((globalTime % vDur) + vDur) % vDur;
+      if (Math.abs(vid.currentTime - targetT) > (isPreview ? 0.22 : 0.08)) {
+        try {
+          vid.currentTime = targetT;
+        } catch {
+          // ignore buffering seek error
+        }
+      }
+      ctx.save();
+      if (motion === 'slowZoom' || motion === 'zoomAndParticles') {
+        const zoom = 1 + 0.06 * (0.5 + 0.5 * Math.sin(globalTime * 0.42 - Math.PI / 2));
+        const panX = Math.sin(globalTime * 0.25) * 14;
+        const panY = Math.cos(globalTime * 0.22) * 10;
+        ctx.translate(W / 2 + panX, H / 2 + panY);
+        ctx.scale(zoom, zoom);
+        drawImageWithFit(ctx, vid, vid.videoWidth, vid.videoHeight, -W / 2, -H / 2, W, H, 'cover');
+      } else {
+        drawImageWithFit(ctx, vid, vid.videoWidth, vid.videoHeight, 0, 0, W, H, 'cover');
+      }
+      ctx.restore();
+    }
+
+    if (template.bgDimOpacity > 0) {
+      ctx.fillStyle = `rgba(0, 0, 0, ${clamp01(template.bgDimOpacity)})`;
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    if (bgFilter !== 'none') {
+      ctx.save();
+      if (bgFilter === 'warm') {
+        ctx.fillStyle = `rgba(245, 158, 11, ${(0.18 * bgFilterIntensity).toFixed(3)})`;
+        ctx.fillRect(0, 0, W, H);
+      } else if (bgFilter === 'cool') {
+        ctx.fillStyle = `rgba(56, 189, 248, ${(0.18 * bgFilterIntensity).toFixed(3)})`;
+        ctx.fillRect(0, 0, W, H);
+      } else if (bgFilter === 'sepia' || bgFilter === 'vintage') {
+        ctx.fillStyle = `rgba(180, 130, 70, ${(0.22 * bgFilterIntensity).toFixed(3)})`;
+        ctx.fillRect(0, 0, W, H);
+      } else if (bgFilter === 'grayscale') {
+        ctx.fillStyle = `rgba(15, 23, 42, ${(0.24 * bgFilterIntensity).toFixed(3)})`;
+        ctx.fillRect(0, 0, W, H);
+      } else if (bgFilter === 'highContrast') {
+        ctx.fillStyle = `rgba(0, 0, 0, ${(0.2 * bgFilterIntensity).toFixed(3)})`;
+        ctx.fillRect(0, 0, W, H);
+      }
+      ctx.restore();
+    }
+
+    if (motion === 'particles' || motion === 'zoomAndParticles') {
+      drawAmbientParticles(ctx, template, globalTime, W, H);
+    } else if (isProceduralMotionLoop(motion)) {
+      drawBackgroundMotionLoop(ctx, motion, template, globalTime, W, H, tensionInfo);
+    }
+    return;
+  }
+
+  const bgImg = template.backgroundType !== 'color' ? getLoadedBackgroundImage(template) : null;
+  const imgSrc = bgImg ? getTemplateBgSrc(template) : '';
   const nextKey = [
     W,
     H,
@@ -4518,7 +4818,9 @@ export function computeStageLayerLayout(
       : userGap
     : Math.max(minVisualColGap, customColGap > 0 ? customColGap : Math.max(14, userGap));
 
-  const hasTimerEnabled = template.timerStyle !== 'none' && timing.thinkingDuration > 0;
+  const hasTimerEnabled =
+    template.timerStyle !== 'none' &&
+    (timing.thinkingDuration > 0 || (slide.thinkingDuration ?? 0) > 0);
   const timerPlacement: TimerPlacement = template.timerPlacement || 'aboveOptions';
   let extraQGap = Math.max(0, Math.min(240, template.questionToOptionsGap ?? 0));
   const extraCenterSpread = Math.max(0, Math.min(200, template.optionsCenterGap ?? 24));
@@ -6980,7 +7282,7 @@ export function renderQuizFrame(
   ctx.imageSmoothingQuality = 'high';
 
   // 1. Cached Background Layer + Optional Motion & Particles
-  drawCachedBackdrop(ctx, template, globalTime, W, H);
+  drawCachedBackdrop(ctx, template, globalTime, W, H, undefined, isPreview);
 
   const introDur = getIntroHookDuration(template, timing);
   if (introDur > 0 && slides.length > 0 && globalTime < introDur) {
@@ -8029,10 +8331,18 @@ export function renderQuizFrame(
   const layoutRefImg = slideImg ?? (isRevealed ? revealSlideImg : null);
 
   if ((template.bgMotion || 'none') === 'dynamicTension') {
-    drawCachedBackdrop(ctx, template, globalTime, W, H, {
-      difficulty: slide.difficulty,
-      progress01: slides.length > 1 ? slideIndex / (slides.length - 1) : 1,
-    });
+    drawCachedBackdrop(
+      ctx,
+      template,
+      globalTime,
+      W,
+      H,
+      {
+        difficulty: slide.difficulty,
+        progress01: slides.length > 1 ? slideIndex / (slides.length - 1) : 1,
+      },
+      isPreview
+    );
   }
 
   // Slide-to-Slide Transition Envelope
@@ -8110,6 +8420,13 @@ export function renderQuizFrame(
       ctx.translate(W / 2, H / 2);
       ctx.scale(s, s);
       ctx.translate(-W / 2, -H / 2);
+    } else if (slideTrans === 'cinemaFlash') {
+      ctx.globalAlpha *= fadeFactor;
+      const s =
+        transOutProg > 0 ? 1 + 0.05 * outEase : 0.94 + 0.06 * inEase;
+      ctx.translate(W / 2, H / 2);
+      ctx.scale(s, s);
+      ctx.translate(-W / 2, -H / 2);
     }
   }
 
@@ -8127,6 +8444,35 @@ export function renderQuizFrame(
     if (slideBgResult.darkBgOverride !== null) {
       darkBg = slideBgResult.darkBgOverride;
     }
+  }
+
+  // Opt-in Long-Form Dynamic Round Palette Shift
+  const roundInterval = Math.max(2, Math.min(15, Math.round(template.roundThemeInterval || 5)));
+  const roundIdx = Math.floor(slideIndex / roundInterval);
+  const ROUND_ACCENTS = [
+    { name: 'الجولة الافتتاحية', color: '#00B050', glow: 'rgba(0, 176, 80, 0.16)' },
+    { name: 'جولة التصعيد ⚡', color: '#F59E0B', glow: 'rgba(245, 158, 11, 0.22)' },
+    { name: 'جولة التحدي 🔥', color: '#06B6D4', glow: 'rgba(6, 182, 212, 0.22)' },
+    { name: 'الجولة الحاسمة 💎', color: '#A855F7', glow: 'rgba(168, 85, 247, 0.24)' },
+    { name: 'الجولة النهائية 👑', color: '#EF4444', glow: 'rgba(239, 68, 68, 0.24)' },
+  ];
+  const activeRoundTheme = ROUND_ACCENTS[roundIdx % ROUND_ACCENTS.length];
+  if (template.roundThemeShift && roundIdx > 0) {
+    ctx.save();
+    const rGrad = ctx.createRadialGradient(
+      W * 0.5,
+      H * 0.26,
+      30,
+      W * 0.5,
+      H * 0.48,
+      Math.max(W, H) * 0.8
+    );
+    rGrad.addColorStop(0, activeRoundTheme.glow);
+    rGrad.addColorStop(0.6, hexToRgba(activeRoundTheme.color, 0.08));
+    rGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = rGrad;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
   }
 
   const layout = computeStageLayerLayout(
@@ -8230,6 +8576,36 @@ export function renderQuizFrame(
       ctx.fillStyle = template.correctColor || '#00B050';
       ctx.fill();
     }
+    ctx.restore();
+  }
+
+  // 2.52 Opt-in Round Divider Header Pill (placed cleanly below progress bar if present)
+  if (!template.hiddenLayers?.overlays && template.roundDividerBanner) {
+    const isRoundStart = slideIndex % roundInterval === 0;
+    const enterEase = isRoundStart ? easeOutBack(clamp01(localTime / 0.42)) : 1;
+    const roundLabel = `الجولة ${roundIdx + 1} · ${activeRoundTheme.name}`;
+    ctx.save();
+    ctx.font = `800 ${isWide ? 20 : 21}px ${fontStack}`;
+    ctx.direction = 'rtl';
+    const rW = Math.min(W - 80, Math.max(240, ctx.measureText(roundLabel).width + 52));
+    const rH = 38;
+    const rY = layout.header.progress
+      ? layout.header.progress.y + layout.header.progress.h + 10
+      : isWide
+        ? 20
+        : 78;
+    ctx.translate(W / 2, rY + rH / 2);
+    ctx.scale(enterEase, enterEase);
+    drawRoundedRect(ctx, -rW / 2, -rH / 2, rW, rH, 19);
+    ctx.fillStyle = darkBg ? 'rgba(11, 15, 23, 0.84)' : 'rgba(255, 255, 255, 0.92)';
+    ctx.fill();
+    ctx.strokeStyle = activeRoundTheme.color;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    ctx.fillStyle = darkBg ? '#F8FAFC' : '#0F172A';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(roundLabel, 0, 1);
     ctx.restore();
   }
 
@@ -8631,10 +9007,17 @@ export function renderQuizFrame(
       drawRoundedRect(ctx, -imgFrameW / 2, -imgFrameH / 2, imgFrameW, imgFrameH, imgRadius);
       ctx.clip();
 
-      if (slideImg) {
-        drawBlurredChallengeImage(
+      if (slideImg || (isRevealed && revealSlideImg && revealImgFade > 0.01)) {
+        drawEnhancedStageImageFrame(
           ctx,
+          template,
           slideImg,
+          revealSlideImg,
+          isRevealed,
+          revealImgFade,
+          revealElapsed,
+          localTime,
+          schedule.duration,
           -imgFrameW / 2,
           -imgFrameH / 2,
           imgFrameW,
@@ -8646,25 +9029,6 @@ export function renderQuizFrame(
           imgMode,
           challengeRevealProg
         );
-      }
-      if (isRevealed && revealSlideImg && revealImgFade > 0.01) {
-        ctx.save();
-        ctx.globalAlpha *= revealImgFade;
-        drawBlurredChallengeImage(
-          ctx,
-          revealSlideImg,
-          -imgFrameW / 2,
-          -imgFrameH / 2,
-          imgFrameW,
-          imgFrameH,
-          0,
-          0,
-          fontStack,
-          imgFit,
-          'normal',
-          1
-        );
-        ctx.restore();
       }
       if (slide.spotDiffTarget) {
         drawSpotDiffPinpointOverlay(
@@ -8820,10 +9184,17 @@ export function renderQuizFrame(
           Math.min(imgRadius, Math.min(insideImage.w, insideImage.h) / 2)
         );
         ctx.clip();
-        if (slideImg) {
-          drawBlurredChallengeImage(
+        if (slideImg || (isRevealed && revealSlideImg && revealImgFade > 0.01)) {
+          drawEnhancedStageImageFrame(
             ctx,
+            template,
             slideImg,
+            revealSlideImg,
+            isRevealed,
+            revealImgFade,
+            revealElapsed,
+            localTime,
+            schedule.duration,
             insideImage.x,
             insideImage.y,
             insideImage.w,
@@ -8835,25 +9206,6 @@ export function renderQuizFrame(
             imgMode,
             challengeRevealProg
           );
-        }
-        if (isRevealed && revealSlideImg && revealImgFade > 0.01) {
-          ctx.save();
-          ctx.globalAlpha *= revealImgFade;
-          drawBlurredChallengeImage(
-            ctx,
-            revealSlideImg,
-            insideImage.x,
-            insideImage.y,
-            insideImage.w,
-            insideImage.h,
-            0,
-            0,
-            fontStack,
-            imgFit,
-            'normal',
-            1
-          );
-          ctx.restore();
         }
         if (slide.spotDiffTarget) {
           drawSpotDiffPinpointOverlay(
@@ -8935,18 +9287,110 @@ export function renderQuizFrame(
             ? qTxtCX - qTxtMaxW / 2
             : qTxtCX;
       const startLineY = qTxtCY - ((qLines.length - 1) * qLineHeight) / 2;
-      if (enhanced) {
-        ctx.fillStyle = isColorDark(template.questionBoxColor)
+      const qReadStart = tQuestionStart;
+      const qReadEnd =
+        tOptionStarts[0] > tQuestionStart + 0.25
+          ? tOptionStarts[0]
+          : Math.max(tQuestionStart + 0.6, tThinkingStart);
+      const karaokeActive =
+        Boolean(template.questionKaraokeHighlight) &&
+        localTime >= qReadStart &&
+        localTime < qReadEnd;
+
+      if (karaokeActive) {
+        const lineWordsList = qLines.map((ln) => ln.trim().split(/\s+/).filter(Boolean));
+        const allWords = lineWordsList.flat();
+        let activeWordGlobalIdx = -1;
+        if (allWords.length > 0) {
+          const readProg = clamp01((localTime - qReadStart) / Math.max(0.2, qReadEnd - qReadStart));
+          const weights = allWords.map((w) => Math.max(2, w.length + 1));
+          const totalWeight = weights.reduce((a, b) => a + b, 0);
+          let acc = 0;
+          const targetWeight = readProg * totalWeight;
+          for (let wi = 0; wi < weights.length; wi++) {
+            acc += weights[wi];
+            if (targetWeight <= acc) {
+              activeWordGlobalIdx = wi;
+              break;
+            }
+          }
+          if (activeWordGlobalIdx < 0) activeWordGlobalIdx = allWords.length - 1;
+        }
+
+        const karaokeColor = (template.questionKaraokeColor || '#FACC15').trim() || '#FACC15';
+        const shadowTextColor = isColorDark(template.questionBoxColor)
           ? 'rgba(0,0,0,0.35)'
           : 'rgba(255,255,255,0.3)';
+        const spaceW = Math.max(6, ctx.measureText(' ').width);
+        let globalWordCursor = 0;
+
         qLines.forEach((line, idx) => {
-          ctx.fillText(line, qTextDrawX, startLineY + idx * qLineHeight + 2);
+          const words = lineWordsList[idx];
+          const ly = startLineY + idx * qLineHeight;
+          if (words.length === 0) {
+            ctx.fillStyle = template.questionTextColor;
+            ctx.fillText(line, qTextDrawX, ly);
+            return;
+          }
+          const lineW = ctx.measureText(line).width;
+          const wordWidths = words.map((w) => ctx.measureText(w).width);
+          const totalWordsW = wordWidths.reduce((a, b) => a + b, 0);
+          const gapW =
+            words.length > 1
+              ? Math.max(spaceW * 0.65, (lineW - totalWordsW) / (words.length - 1))
+              : 0;
+          const lineLeftX =
+            qAlign === 'center'
+              ? qTextDrawX - lineW / 2
+              : qAlign === 'right'
+                ? qTextDrawX - lineW
+                : qTextDrawX;
+          const lineRightX = lineLeftX + lineW;
+
+          ctx.save();
+          ctx.textAlign = qDir === 'rtl' ? 'right' : 'left';
+          let cursorX = qDir === 'rtl' ? lineRightX : lineLeftX;
+          for (let wi = 0; wi < words.length; wi++) {
+            const wStr = words[wi];
+            const wW = wordWidths[wi];
+            const isSpokenActive = globalWordCursor === activeWordGlobalIdx;
+            if (enhanced) {
+              ctx.fillStyle = shadowTextColor;
+              ctx.fillText(wStr, cursorX, ly + 2);
+            }
+            if (isSpokenActive) {
+              ctx.save();
+              ctx.shadowColor = karaokeColor;
+              ctx.shadowBlur = 12;
+              ctx.fillStyle = karaokeColor;
+              ctx.fillText(wStr, cursorX, ly);
+              const uX = qDir === 'rtl' ? cursorX - wW : cursorX;
+              drawRoundedRect(ctx, uX, ly + qFontSize * 0.44, wW, Math.max(3, Math.round(qFontSize * 0.08)), 2);
+              ctx.fill();
+              ctx.restore();
+            } else {
+              ctx.fillStyle = template.questionTextColor;
+              ctx.fillText(wStr, cursorX, ly);
+            }
+            cursorX += qDir === 'rtl' ? -(wW + gapW) : wW + gapW;
+            globalWordCursor += 1;
+          }
+          ctx.restore();
+        });
+      } else {
+        if (enhanced) {
+          ctx.fillStyle = isColorDark(template.questionBoxColor)
+            ? 'rgba(0,0,0,0.35)'
+            : 'rgba(255,255,255,0.3)';
+          qLines.forEach((line, idx) => {
+            ctx.fillText(line, qTextDrawX, startLineY + idx * qLineHeight + 2);
+          });
+        }
+        ctx.fillStyle = template.questionTextColor;
+        qLines.forEach((line, idx) => {
+          ctx.fillText(line, qTextDrawX, startLineY + idx * qLineHeight);
         });
       }
-      ctx.fillStyle = template.questionTextColor;
-      qLines.forEach((line, idx) => {
-        ctx.fillText(line, qTextDrawX, startLineY + idx * qLineHeight);
-      });
     }
 
     ctx.restore();
@@ -9722,7 +10166,7 @@ export function renderQuizFrame(
           : Math.max(0, cells.indexOf(targetEmoji));
 
       const thinkElapsed = Math.max(0, localTime - tThinkingStart);
-      const thinkDur = Math.max(0.5, timing.thinkingDuration || 4);
+      const thinkDur = Math.max(0.5, schedule.thinkingDuration || timing.thinkingDuration || 4);
       const thinkProg = localTime >= tThinkingStart ? clamp01(thinkElapsed / thinkDur) : 0;
       const isMemorizePhase = !isRevealed && thinkProg < 0.45;
       const memLeft = Math.max(1, Math.ceil((0.45 - thinkProg) * thinkDur));
@@ -9849,7 +10293,7 @@ export function renderQuizFrame(
       const hint1 = (slide.options?.[1] || '').trim() || 'عاصمة عربية شهيرة';
       const hint2 = (slide.options?.[2] || '').trim();
       const chars = Array.from(secretWord.replace(/\s+/g, '')).slice(0, 9);
-      const thinkDur = Math.max(0.5, timing.thinkingDuration || 4);
+      const thinkDur = Math.max(0.5, schedule.thinkingDuration || timing.thinkingDuration || 4);
       const thinkProg = localTime >= tThinkingStart ? clamp01((localTime - tThinkingStart) / thinkDur) : 0;
       const showFirstHintLetter = thinkProg >= 0.30;
       const showSecondHintLetter = chars.length >= 4 && thinkProg >= 0.65;
@@ -10231,7 +10675,7 @@ export function renderQuizFrame(
     const champIdx = Math.max(0, Math.min(3, slide.correctIndex ?? 0));
     const sf1Winner = champIdx <= 1 ? champIdx : 0;
     const sf2Winner = champIdx >= 2 ? champIdx : 2;
-    const thinkDur = Math.max(0.5, timing.thinkingDuration || 4);
+    const thinkDur = Math.max(0.5, schedule.thinkingDuration || timing.thinkingDuration || 4);
     const thinkProg = localTime >= tThinkingStart ? clamp01((localTime - tThinkingStart) / thinkDur) : 0;
     const showSemis = isRevealed || thinkProg >= 0.45;
 
@@ -10343,7 +10787,7 @@ export function renderQuizFrame(
       return { idx, label, value };
     });
     const maxVal = Math.max(1, ...parsedRows.map((r) => r.value));
-    const thinkDur = Math.max(0.5, timing.thinkingDuration || 4);
+    const thinkDur = Math.max(0.5, schedule.thinkingDuration || timing.thinkingDuration || 4);
     const raceProg = isRevealed
       ? 1
       : localTime >= tThinkingStart
@@ -10796,10 +11240,40 @@ export function renderQuizFrame(
           boxH / 2
         );
         shimmerGrad.addColorStop(0, 'rgba(255, 255, 255, 0)');
-        shimmerGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.42)');
+        shimmerGrad.addColorStop(0.5, template.correctRevealSheen ? 'rgba(255, 251, 210, 0.62)' : 'rgba(255, 255, 255, 0.42)');
         shimmerGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
         ctx.fillStyle = shimmerGrad;
         ctx.fillRect(-boxW / 2, -boxH / 2, boxW, boxH);
+        ctx.restore();
+      }
+
+      // Opt-in Extra Glossy Corner Star Glints + Secondary Gold Sweep
+      if (template.correctRevealSheen && isRevealed && isCorrect && revealElapsed >= 0) {
+        const glintPulse = 0.55 + 0.45 * Math.sin(revealElapsed * 7.5);
+        const starPts: Array<[number, number, number]> = [
+          [-boxW / 2 + 22, -boxH / 2 + 16, 10],
+          [boxW / 2 - 22, -boxH / 2 + 16, 8.5],
+          [boxW / 2 - 26, boxH / 2 - 16, 9.5],
+        ];
+        ctx.save();
+        for (const [sx, sy, sr] of starPts) {
+          const rOuter = sr * (0.78 + 0.35 * glintPulse);
+          const rInner = rOuter * 0.28;
+          ctx.beginPath();
+          for (let k = 0; k < 8; k++) {
+            const rad = k % 2 === 0 ? rOuter : rInner;
+            const ang = (k * Math.PI) / 4;
+            const px = sx + Math.cos(ang) * rad;
+            const py = sy + Math.sin(ang) * rad;
+            if (k === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.closePath();
+          ctx.fillStyle = `rgba(254, 240, 138, ${(0.75 * glintPulse).toFixed(3)})`;
+          ctx.shadowColor = '#FACC15';
+          ctx.shadowBlur = 10;
+          ctx.fill();
+        }
         ctx.restore();
       }
     }
@@ -12045,6 +12519,18 @@ export function renderQuizFrame(
         }
         ctx.restore();
       }
+    } else if (slideTrans === 'cinemaFlash') {
+      const flashAlpha = Math.sin(sweepProg * Math.PI) * 0.48;
+      if (flashAlpha > 0.02) {
+        ctx.save();
+        const fGrad = ctx.createRadialGradient(W / 2, H / 2, 20, W / 2, H / 2, Math.max(W, H) * 0.72);
+        fGrad.addColorStop(0, `rgba(255, 252, 232, ${flashAlpha.toFixed(3)})`);
+        fGrad.addColorStop(0.65, `rgba(250, 204, 21, ${(flashAlpha * 0.42).toFixed(3)})`);
+        fGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = fGrad;
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
     }
   }
 
@@ -12246,7 +12732,12 @@ export function renderQuizFrame(
   }
 
   // 7.9 Instant 0-Second Viral Hook Ribbon (overlaid directly on Q1 at t=0..3.2s)
-  if (template.showIntroHook && template.introHookStyle === 'instantViral' && globalTime < 3.2) {
+  if (
+    !template.hiddenLayers?.introHook &&
+    template.showIntroHook &&
+    template.introHookStyle === 'instantViral' &&
+    globalTime < 3.2
+  ) {
     const hookStr = (template.introHookText || '92% يخطئون في هذا التحدي! 🔥').trim();
     if (hookStr) {
       const inA = clamp01(globalTime / 0.22);

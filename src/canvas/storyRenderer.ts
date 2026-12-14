@@ -625,6 +625,55 @@ export function renderStoryFrame(
   const loc = resolveStoryLocationInfo(scene.locationId, scene.customLocationUrl);
   const locImg = getCachedStoryImage(loc.src);
 
+  const activeSpeakerId = line?.speakerId || '';
+  const castProfiles: StoryCharacterProfile[] = [];
+  for (const cid of scene.characterIds) {
+    const found = characters.find((c) => c.id === cid);
+    if (found && !castProfiles.some((p) => p.id === found.id)) {
+      castProfiles.push(found);
+    }
+  }
+  if (
+    activeSpeakerId &&
+    activeSpeakerId !== 'narrator' &&
+    !castProfiles.some((p) => p.id === activeSpeakerId)
+  ) {
+    const sp = characters.find((c) => c.id === activeSpeakerId);
+    if (sp) castProfiles.unshift(sp);
+  }
+  const visibleCast = castProfiles.slice(0, 3);
+  const castCount = visibleCast.length;
+  const cardW = isWide
+    ? castCount === 1
+      ? 390
+      : castCount === 2
+        ? 340
+        : 295
+    : castCount === 1
+      ? 490
+      : castCount === 2
+        ? 410
+        : 315;
+  const cardH = Math.round(cardW * 1.24);
+  const gapX = isWide ? 84 : castCount === 3 ? 28 : 54;
+  const totalCastW = castCount > 0 ? castCount * cardW + (castCount - 1) * gapX : 0;
+  const startX = (width - totalCastW) / 2;
+
+  // Optional Opt-in Auto Camera Cuts toward speaking 3D character
+  let camCutScale = 1;
+  let camCutShiftX = 0;
+  let camCutShiftY = 0;
+  if (settings.autoCameraCuts && visibleCast.length > 0) {
+    const speakerSlotIdx = visibleCast.findIndex((c) => c.id === activeSpeakerId);
+    if (speakerSlotIdx >= 0 && activeSpeakerId !== 'narrator') {
+      const cutEase = easeOutCubic(Math.min(1, Math.max(0, localLineTime / 0.42)));
+      const speakerCx = startX + speakerSlotIdx * (cardW + gapX) + cardW / 2;
+      camCutScale = 1 + (castCount === 1 ? 0.1 : 0.14) * cutEase;
+      camCutShiftX = (width / 2 - speakerCx) * 0.52 * cutEase;
+      camCutShiftY = height * 0.024 * cutEase;
+    }
+  }
+
   let zoom = 1.03;
   let panX = 0;
   let panY = 0;
@@ -641,6 +690,13 @@ export function renderStoryFrame(
   } else {
     zoom = 1.04 + Math.sin(globalTime * 0.9) * 0.025;
     panY = Math.cos(globalTime * 0.7) * 0.12;
+  }
+
+  ctx.save();
+  if (camCutScale !== 1 || camCutShiftX !== 0 || camCutShiftY !== 0) {
+    ctx.translate(width / 2 + camCutShiftX, height / 2 + camCutShiftY);
+    ctx.scale(camCutScale, camCutScale);
+    ctx.translate(-width / 2, -height / 2);
   }
 
   if (locImg) {
@@ -664,83 +720,13 @@ export function renderStoryFrame(
 
   drawAtmosphereVfx(ctx, scene.atmosphere || 'goldenDust', globalTime, width, height);
 
-  // Scene entrance fade
-  if (localSceneTime < 0.32 && scene.transition !== 'none') {
-    const fadeAlpha = 1 - easeOutCubic(localSceneTime / 0.32);
-    ctx.fillStyle = `rgba(5, 7, 12, ${(fadeAlpha * 0.75).toFixed(3)})`;
-    ctx.fillRect(0, 0, width, height);
-  }
-
-  // =========================================================================
-  // 4. SCENE HEADER BANNER (Location / Scene Title)
-  // =========================================================================
-  if (settings.showSceneHeader) {
-    const bannerTitle = (scene.sceneBannerText || `${scene.title} · ${loc.label}`).trim();
-    ctx.save();
-    ctx.direction = 'rtl';
-    ctx.font = `700 ${isWide ? 28 : 30}px "${fontFamily}", sans-serif`;
-    const tw = ctx.measureText(bannerTitle).width;
-    const pillW = Math.min(width * 0.84, tw + 74);
-    const pillH = isWide ? 60 : 66;
-    const px = width / 2 - pillW / 2;
-    const py = isWide ? 38 : 112;
-
-    drawRoundedRectPath(ctx, px, py, pillW, pillH, 20);
-    ctx.fillStyle = 'rgba(11, 14, 21, 0.72)';
-    ctx.fill();
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = 'rgba(234, 179, 8, 0.5)';
-    ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#fde68a';
-    ctx.fillText(bannerTitle, width / 2, py + pillH / 2 + 2);
-    ctx.restore();
-  }
-
   // =========================================================================
   // 5. 3D SEMI-REALISTIC CHARACTERS CAST STAGE (1–3 Speakers)
   // =========================================================================
-  const activeSpeakerId = line?.speakerId || '';
-  const castProfiles: StoryCharacterProfile[] = [];
-  for (const cid of scene.characterIds) {
-    const found = characters.find((c) => c.id === cid);
-    if (found && !castProfiles.some((p) => p.id === found.id)) {
-      castProfiles.push(found);
-    }
-  }
-  if (
-    activeSpeakerId &&
-    activeSpeakerId !== 'narrator' &&
-    !castProfiles.some((p) => p.id === activeSpeakerId)
-  ) {
-    const sp = characters.find((c) => c.id === activeSpeakerId);
-    if (sp) castProfiles.unshift(sp);
-  }
-  const visibleCast = castProfiles.slice(0, 3);
-
   const stageAreaBottom = isWide ? height * 0.67 : height * 0.63;
   const stageCenterY = isWide ? height * 0.40 : height * 0.42;
 
   if (visibleCast.length > 0) {
-    const count = visibleCast.length;
-    const cardW = isWide
-      ? count === 1
-        ? 390
-        : count === 2
-          ? 340
-          : 295
-      : count === 1
-        ? 490
-        : count === 2
-          ? 410
-          : 315;
-    const cardH = Math.round(cardW * 1.24);
-    const gapX = isWide ? 84 : count === 3 ? 28 : 54;
-    const totalCastW = count * cardW + (count - 1) * gapX;
-    const startX = (width - totalCastW) / 2;
-
     // Sort draw order so active speaker always renders slightly above neighbors
     const indexedCast = visibleCast.map((char, idx) => ({
       char,
@@ -883,6 +869,55 @@ export function renderStoryFrame(
 
       ctx.restore();
     }
+  }
+  ctx.restore();
+
+  // Optional Opt-in Cinematic Letterbox Bars (drawn above 3D scene/cast, under crisp UI/dialogue)
+  if (settings.cinematicLetterbox) {
+    const barH = Math.round(height * (isWide ? 0.056 : 0.052));
+    ctx.save();
+    ctx.fillStyle = '#04060a';
+    ctx.fillRect(0, 0, width, barH);
+    ctx.fillRect(0, height - barH, width, barH);
+    ctx.fillStyle = 'rgba(234, 179, 8, 0.25)';
+    ctx.fillRect(0, barH - 1.5, width, 1.5);
+    ctx.fillRect(0, height - barH, width, 1.5);
+    ctx.restore();
+  }
+
+  // Scene entrance fade
+  if (localSceneTime < 0.32 && scene.transition !== 'none') {
+    const fadeAlpha = 1 - easeOutCubic(localSceneTime / 0.32);
+    ctx.fillStyle = `rgba(5, 7, 12, ${(fadeAlpha * 0.75).toFixed(3)})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // =========================================================================
+  // 4. SCENE HEADER BANNER (Location / Scene Title)
+  // =========================================================================
+  if (settings.showSceneHeader) {
+    const bannerTitle = (scene.sceneBannerText || `${scene.title} · ${loc.label}`).trim();
+    ctx.save();
+    ctx.direction = 'rtl';
+    ctx.font = `700 ${isWide ? 28 : 30}px "${fontFamily}", sans-serif`;
+    const tw = ctx.measureText(bannerTitle).width;
+    const pillW = Math.min(width * 0.84, tw + 74);
+    const pillH = isWide ? 60 : 66;
+    const px = width / 2 - pillW / 2;
+    const py = isWide ? 38 : 112;
+
+    drawRoundedRectPath(ctx, px, py, pillW, pillH, 20);
+    ctx.fillStyle = 'rgba(11, 14, 21, 0.72)';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(234, 179, 8, 0.5)';
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText(bannerTitle, width / 2, py + pillH / 2 + 2);
+    ctx.restore();
   }
 
   // =========================================================================

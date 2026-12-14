@@ -411,7 +411,8 @@ export type SlideTransitionStyle =
   | 'whipPanBlur'
   | 'glitchFlash'
   | 'shutterSplit'
-  | 'zoomPunch';
+  | 'zoomPunch'
+  | 'cinemaFlash';
 
 export type SplitScreenPreset =
   | 'parkourRunner'
@@ -749,6 +750,7 @@ export interface QuestionSlide {
   cipherVisualMode?: 'tiles' | 'opticalGrid'; // classic tiles vs camouflaged optical letter grid
   secondaryQuestion?: string; // optional translated/second-language caption line
   secondaryExplanation?: string; // optional translated/second-language answer explanation line
+  thinkingDuration?: number; // optional per-slide countdown seconds override (1..60)
 }
 
 export interface ReminderWordTiming {
@@ -774,6 +776,7 @@ export type AudioSettings = Record<AudioSlotId, AudioSlotConfig> & {
 };
 
 export type StudioLayerId =
+  | 'introHook'
   | 'background'
   | 'badge'
   | 'question'
@@ -788,10 +791,12 @@ export type StudioLayerId =
 export interface TemplateSettings {
   aspectRatio: VideoAspectRatio;
 
-  backgroundType: 'preset' | 'custom' | 'color';
+  backgroundType: 'preset' | 'custom' | 'color' | 'video';
   presetId: PresetId;
   customBgDataUrl?: string;
   customBgName?: string;
+  customBgVideoDataUrl?: string;
+  customBgVideoName?: string;
   solidBgColor: string;
   bgDimOpacity: number; // 0 to 0.75
 
@@ -1027,6 +1032,16 @@ export interface TemplateSettings {
   endQrLabel?: string;
   showDualCaptions?: boolean; // draw secondary translated subtitle line beneath primary dynamic captions
   autoLevelAudio?: boolean; // automatically normalize speech/TTS loudness across clips during export
+
+  // Opt-in Long-Form & Visual Retention Upgrades (all false/off by default)
+  roundThemeShift?: boolean; // subtle atmospheric round palette accent cycling across long videos
+  roundThemeInterval?: number; // slides per round (default 5)
+  roundDividerBanner?: boolean; // optional round header badge ("الجولة 2 ⚡")
+  questionKaraokeHighlight?: boolean; // word-by-word spoken highlight inside question text
+  questionKaraokeColor?: string; // highlight color for active spoken question word
+  imageSmartBackdrop?: boolean; // blurred mirror backdrop behind non-matching question/reveal images
+  imageCinematicZoom?: boolean; // gentle Ken Burns motion & sheen on question/reveal images
+  correctRevealSheen?: boolean; // extra glossy light beam + corner star glints on revealed answer
 }
 
 export type DynamicCaptionStyle = 'pillKaraoke' | 'boldYellow' | 'cleanGlass' | 'viralPop';
@@ -1415,6 +1430,8 @@ export interface StoryCinemaSettings {
   endCardDuration: number;
   sceneTitleHold: number;
   lineGap: number;
+  autoCameraCuts?: boolean;
+  cinematicLetterbox?: boolean;
 }
 
 export interface QuizProject {
@@ -4701,6 +4718,14 @@ export const DEFAULT_TEMPLATE: TemplateSettings = {
   endQrLabel: 'امسح للمتابعة والتحدي',
   showDualCaptions: false,
   autoLevelAudio: true,
+  roundThemeShift: false,
+  roundThemeInterval: 5,
+  roundDividerBanner: false,
+  questionKaraokeHighlight: false,
+  questionKaraokeColor: '#FACC15',
+  imageSmartBackdrop: false,
+  imageCinematicZoom: false,
+  correctRevealSheen: false,
 };
 
 export const DEFAULT_TIMING: TimingSettings = {
@@ -5505,8 +5530,13 @@ export const END_CARD_DURATION = 2.0;
 
 export function getEffectiveThinkingDuration(
   timing: TimingSettings,
-  slideIndex: number
+  slideIndex: number,
+  slide?: Pick<QuestionSlide, 'thinkingDuration'>
 ): number {
+  const customSlideDur = Number(slide?.thinkingDuration);
+  if (Number.isFinite(customSlideDur) && customSlideDur > 0) {
+    return Math.max(1, Math.min(60, Math.round(customSlideDur * 100) / 100));
+  }
   const base = Math.max(0, timing?.thinkingDuration ?? 5);
   if (base <= 0 || !timing?.escalatingSpeed || slideIndex <= 0) {
     return base;
@@ -5792,8 +5822,12 @@ export function computeSlideSchedule(
     tOptions.push(tOptions[tOptions.length - 1]);
   }
 
-  const rawThinkingDur = getEffectiveThinkingDuration(timing, slideIndex);
-  const thinkingDur = isBlitz ? Math.min(rawThinkingDur, 3.0) : rawThinkingDur;
+  const hasExplicitSlideTimer =
+    typeof slide?.thinkingDuration === 'number' &&
+    Number.isFinite(slide.thinkingDuration) &&
+    slide.thinkingDuration > 0;
+  const rawThinkingDur = getEffectiveThinkingDuration(timing, slideIndex, slide);
+  const thinkingDur = isBlitz && !hasExplicitSlideTimer ? Math.min(rawThinkingDur, 3.0) : rawThinkingDur;
   const tThinkingStart = tOptions[optionCount - 1] + lastOptDuration;
   const tTimerExitStart = tThinkingStart + thinkingDur;
   const tSuspenseStart = tTimerExitStart;
@@ -5852,10 +5886,13 @@ export function computeSlideSchedule(
 }
 
 export function getIntroHookDuration(
-  template?: Pick<TemplateSettings, 'showIntroHook' | 'introHookStyle' | 'introHookDuration' | 'introHookAudio'>,
+  template?: Pick<
+    TemplateSettings,
+    'showIntroHook' | 'introHookStyle' | 'introHookDuration' | 'introHookAudio' | 'hiddenLayers'
+  >,
   timing?: Pick<TimingSettings, 'autoSyncWithAudio' | 'audioEndGap'>
 ): number {
-  if (!template?.showIntroHook) return 0;
+  if (!template?.showIntroHook || template?.hiddenLayers?.introHook) return 0;
   if (template.introHookStyle === 'instantViral') return 0;
   const rawDur = Number(template.introHookDuration ?? 1.2);
   const baseDur = Math.max(0.5, Math.min(30.0, Number.isFinite(rawDur) ? rawDur : 1.2));
@@ -5934,7 +5971,7 @@ export const CHANNEL_STARTER_KITS: ChannelStarterKit[] = [
       showProgressCounter: true,
       showEndSubscribeCta: true,
       endCardText: 'بارك الله فيكم.. شاركونا نتيجتكم في التعليقات',
-      showDynamicCaptions: true,
+      showDynamicCaptions: false,
       dynamicCaptionStyle: 'cleanGlass',
       dynamicCaptionY: 85,
       revealConfetti: false,
@@ -5961,14 +5998,14 @@ export const CHANNEL_STARTER_KITS: ChannelStarterKit[] = [
       showLiveScoreboard: true,
       scoreBoardLabel: 'تحدي الثواني',
       showIntroHook: true,
-      introHookStyle: 'instantViral',
+      introHookStyle: 'card',
       introHookText: '90% يخطئون في السؤال الأخير! 🔥',
       introFlashTeaser: false,
       introFlashHookText: '90% يخطئون في السؤال الأخير! 🔥',
       showVideoProgressBar: true,
       videoProgressBarColor: '#22d3ee',
       showEndSubscribeCta: true,
-      showDynamicCaptions: true,
+      showDynamicCaptions: false,
       dynamicCaptionStyle: 'viralPop',
       dynamicCaptionY: 84,
       cameraMotionIntensity: 'subtle',
@@ -5979,7 +6016,7 @@ export const CHANNEL_STARTER_KITS: ChannelStarterKit[] = [
     },
     timingPatch: {
       thinkingDuration: 4,
-      escalatingSpeed: true,
+      escalatingSpeed: false,
       escalatingStepSeconds: 0.5,
       escalatingMinSeconds: 2,
       suspenseDuration: 1.1,
@@ -5998,7 +6035,7 @@ export const CHANNEL_STARTER_KITS: ChannelStarterKit[] = [
       timerStyle: 'circle',
       showExplanationOnReveal: true,
       showProgressCounter: true,
-      showDynamicCaptions: true,
+      showDynamicCaptions: false,
       dynamicCaptionStyle: 'pillKaraoke',
       dynamicCaptionY: 86,
       showEndSubscribeCta: true,
@@ -6023,7 +6060,7 @@ export const CHANNEL_STARTER_KITS: ChannelStarterKit[] = [
       prizeLadderStyle: 'topStrip',
       timerStyle: 'pillCountdown',
       highlightSpokenOption: true,
-      showDynamicCaptions: true,
+      showDynamicCaptions: false,
       dynamicCaptionStyle: 'pillKaraoke',
       dynamicCaptionY: 86,
       revealConfetti: true,
@@ -6049,9 +6086,9 @@ export const CHANNEL_STARTER_KITS: ChannelStarterKit[] = [
       borderStyle: 'gradientNeon',
       timerStyle: 'neonRing',
       showIntroHook: true,
-      introHookStyle: 'instantViral',
+      introHookStyle: 'card',
       introHookText: 'لديك 5 ثوانٍ لتجد المختلف! 👀🔥',
-      showDynamicCaptions: true,
+      showDynamicCaptions: false,
       dynamicCaptionStyle: 'viralPop',
       dynamicCaptionY: 85,
       showProgressCounter: true,
@@ -6085,9 +6122,9 @@ export const CHANNEL_STARTER_KITS: ChannelStarterKit[] = [
       showProgressCounter: true,
       quizProgressStyle: 'segments',
       showIntroHook: true,
-      introHookStyle: 'instantViral',
+      introHookStyle: 'card',
       introHookText: 'المستوى الثالث يجاوبه 1% فقط! 🤯',
-      showDynamicCaptions: true,
+      showDynamicCaptions: false,
       dynamicCaptionStyle: 'viralPop',
       dynamicCaptionY: 85,
       revealConfetti: true,
@@ -6098,7 +6135,7 @@ export const CHANNEL_STARTER_KITS: ChannelStarterKit[] = [
     },
     timingPatch: {
       thinkingDuration: 5,
-      escalatingSpeed: true,
+      escalatingSpeed: false,
       escalatingStepSeconds: 0.8,
       escalatingMinSeconds: 2.5,
       suspenseDuration: 1.2,
@@ -6119,7 +6156,7 @@ export const CHANNEL_STARTER_KITS: ChannelStarterKit[] = [
       borderStyle: 'gradientNeon',
       timerStyle: 'channelBox',
       revealStyle: 'redWrongGreenCorrect',
-      showDynamicCaptions: true,
+      showDynamicCaptions: false,
       dynamicCaptionStyle: 'viralPop',
       dynamicCaptionY: 85,
       revealConfetti: true,
@@ -6147,7 +6184,7 @@ export const CHANNEL_STARTER_KITS: ChannelStarterKit[] = [
       bgMotion: 'auroraWaves',
       boxStyle: 'glass',
       borderStyle: 'gradientNeon',
-      showDynamicCaptions: true,
+      showDynamicCaptions: false,
       dynamicCaptionStyle: 'viralPop',
       dynamicCaptionY: 86,
       showEndSubscribeCta: true,
@@ -6174,9 +6211,9 @@ export const CHANNEL_STARTER_KITS: ChannelStarterKit[] = [
       borderStyle: 'gradientGold',
       timerStyle: 'pillCountdown',
       showIntroHook: true,
-      introHookStyle: 'instantViral',
+      introHookStyle: 'card',
       introHookText: '95% يفشلون من أول محاولة! 🧠🔥',
-      showDynamicCaptions: true,
+      showDynamicCaptions: false,
       dynamicCaptionStyle: 'viralPop',
       dynamicCaptionY: 85,
       revealShockwave: true,
@@ -6202,7 +6239,7 @@ export const CHANNEL_STARTER_KITS: ChannelStarterKit[] = [
       boxStyle: 'layeredCard',
       borderStyle: 'gradientNeon',
       timerStyle: 'neonRing',
-      showDynamicCaptions: true,
+      showDynamicCaptions: false,
       dynamicCaptionStyle: 'viralPop',
       dynamicCaptionY: 85,
       revealConfetti: true,

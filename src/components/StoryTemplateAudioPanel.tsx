@@ -213,6 +213,8 @@ export const StoryTemplateAudioPanel: React.FC<StoryTemplateAudioPanelProps> = (
             { key: 'showCastNames' as const, label: 'إظهار أسماء الشخصيات تحت الإطار' },
             { key: 'showWaveform' as const, label: 'تفعيل نبض الصوت التفاعلي للمتحدث' },
             { key: 'dimInactiveSpeakers' as const, label: 'تركيز الإضاءة على المتحدث الحالي' },
+            { key: 'autoCameraCuts' as const, label: 'تحريك وزوم الكاميرا تلقائياً نحو المتحدث 🎥' },
+            { key: 'cinematicLetterbox' as const, label: 'إطار أشرطة السينما العلوية والسفلية (Letterbox 🎬)' },
           ].map((item) => (
             <label
               key={item.key}
@@ -220,7 +222,7 @@ export const StoryTemplateAudioPanel: React.FC<StoryTemplateAudioPanelProps> = (
             >
               <input
                 type="checkbox"
-                checked={storySettings[item.key]}
+                checked={Boolean(storySettings[item.key])}
                 onChange={(e) => patchStory({ [item.key]: e.target.checked })}
                 className="w-4 h-4 accent-[#00B050]"
               />

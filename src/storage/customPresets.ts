@@ -76,7 +76,7 @@ export const FULL_STUDIO_PACKAGES: FullStudioPackagePreset[] = [
       optionStaggerDelay: 0.35,
       suspenseDuration: 1.2,
       revealHoldDuration: 2.6,
-      escalatingSpeed: true,
+      escalatingSpeed: false,
       escalatingStepSeconds: 0.5,
       escalatingMinSeconds: 2.0,
     },
@@ -171,7 +171,7 @@ export const FULL_STUDIO_PACKAGES: FullStudioPackagePreset[] = [
       optionStaggerDelay: 0.48,
       suspenseDuration: 1.8,
       revealHoldDuration: 3.2,
-      escalatingSpeed: true,
+      escalatingSpeed: false,
       escalatingStepSeconds: 0.5,
       escalatingMinSeconds: 2.5,
     },
@@ -410,7 +410,7 @@ export const FULL_STUDIO_PACKAGES: FullStudioPackagePreset[] = [
       optionStaggerDelay: 0.45,
       suspenseDuration: 1.5,
       revealHoldDuration: 3.2,
-      escalatingSpeed: true,
+      escalatingSpeed: false,
       escalatingStepSeconds: 0.35,
       escalatingMinSeconds: 3.0,
     },
@@ -442,7 +442,9 @@ function buildStyleSnapshot(
     delete snapshot.brandLogoName;
     delete snapshot.customBgDataUrl;
     delete snapshot.customBgName;
-    if (snapshot.backgroundType === 'custom') {
+    delete snapshot.customBgVideoDataUrl;
+    delete snapshot.customBgVideoName;
+    if (snapshot.backgroundType === 'custom' || snapshot.backgroundType === 'video') {
       snapshot.backgroundType = 'preset';
     }
   }
@@ -450,7 +452,8 @@ function buildStyleSnapshot(
   return {
     snapshot,
     includesMedia: Boolean(
-      includeMedia && (snapshot.customBgDataUrl || snapshot.brandLogoDataUrl)
+      includeMedia &&
+        (snapshot.customBgDataUrl || snapshot.customBgVideoDataUrl || snapshot.brandLogoDataUrl)
     ),
   };
 }
@@ -490,6 +493,9 @@ function mirrorLightListToLocalStorage(list: CustomTemplatePreset[]): void {
       const tpl = { ...p.template };
       if (tpl.customBgDataUrl && tpl.customBgDataUrl.length > 120_000) {
         delete tpl.customBgDataUrl;
+      }
+      if (tpl.customBgVideoDataUrl && tpl.customBgVideoDataUrl.length > 120_000) {
+        delete tpl.customBgVideoDataUrl;
       }
       if (tpl.brandLogoDataUrl && tpl.brandLogoDataUrl.length > 120_000) {
         delete tpl.brandLogoDataUrl;

@@ -324,7 +324,11 @@ export function applyBrandKitToTemplate(
     brandOpacity: kit.brandOpacity,
     showProgressCounter: kit.showProgressCounter,
     presetId: kit.presetId,
-    backgroundType: kit.backgroundType === 'custom' && !current.customBgDataUrl ? 'preset' : kit.backgroundType,
+    backgroundType:
+      (kit.backgroundType === 'custom' && !current.customBgDataUrl) ||
+      (kit.backgroundType === 'video' && !current.customBgVideoDataUrl)
+        ? 'preset'
+        : kit.backgroundType,
     solidBgColor: kit.solidBgColor,
     fontFamily: kit.fontFamily,
     boxStyle: kit.boxStyle,

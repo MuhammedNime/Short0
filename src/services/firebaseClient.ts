@@ -868,6 +868,7 @@ function makeCloudSafeProjectJson(project: QuizProject): {
 } {
   const tpl = { ...project.template };
   tpl.customBgDataUrl = stripHeavyAsset(tpl.customBgDataUrl);
+  tpl.customBgVideoDataUrl = stripHeavyAsset(tpl.customBgVideoDataUrl);
   tpl.brandLogoDataUrl = stripHeavyAsset(tpl.brandLogoDataUrl);
   tpl.presenterPhotoDataUrl = stripHeavyAsset(tpl.presenterPhotoDataUrl);
   if (tpl.introHookAudio) {
@@ -983,6 +984,7 @@ function makeCloudSafeProjectJson(project: QuizProject): {
       template: {
         ...tpl,
         customBgDataUrl: undefined,
+        customBgVideoDataUrl: undefined,
         brandLogoDataUrl: undefined,
         presenterPhotoDataUrl: undefined,
         introHookAudio: undefined,
@@ -1105,6 +1107,8 @@ function mergeLocalMediaIntoCloudProject(
     template: {
       ...cloudProject.template,
       customBgDataUrl: cloudProject.template.customBgDataUrl || localProject.template.customBgDataUrl,
+      customBgVideoDataUrl:
+        cloudProject.template.customBgVideoDataUrl || localProject.template.customBgVideoDataUrl,
       brandLogoDataUrl: cloudProject.template.brandLogoDataUrl || localProject.template.brandLogoDataUrl,
       presenterPhotoDataUrl:
         cloudProject.template.presenterPhotoDataUrl || localProject.template.presenterPhotoDataUrl,
@@ -1164,6 +1168,7 @@ export async function pushSinglePresetToCloud(preset: CustomTemplatePreset): Pro
 
   const slimTpl = { ...preset.template };
   slimTpl.customBgDataUrl = stripHeavyAsset(slimTpl.customBgDataUrl);
+  slimTpl.customBgVideoDataUrl = stripHeavyAsset(slimTpl.customBgVideoDataUrl);
   slimTpl.brandLogoDataUrl = stripHeavyAsset(slimTpl.brandLogoDataUrl);
   slimTpl.presenterPhotoDataUrl = stripHeavyAsset(slimTpl.presenterPhotoDataUrl);
   const slimPreset: CustomTemplatePreset = { ...preset, template: slimTpl };
@@ -1376,6 +1381,7 @@ export async function syncProjectsAndPresetsWithCloud(
     if (cloudTs < 0 || localTs > cloudTs + 1500) {
       const slimTpl = { ...preset.template };
       slimTpl.customBgDataUrl = stripHeavyAsset(slimTpl.customBgDataUrl);
+      slimTpl.customBgVideoDataUrl = stripHeavyAsset(slimTpl.customBgVideoDataUrl);
       slimTpl.brandLogoDataUrl = stripHeavyAsset(slimTpl.brandLogoDataUrl);
       slimTpl.presenterPhotoDataUrl = stripHeavyAsset(slimTpl.presenterPhotoDataUrl);
       const slimPreset: CustomTemplatePreset = { ...preset, template: slimTpl };

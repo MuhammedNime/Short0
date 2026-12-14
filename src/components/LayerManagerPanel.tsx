@@ -3,6 +3,7 @@ import {
   Award,
   Bot,
   Captions,
+  Clapperboard,
   Eye,
   EyeOff,
   Image as ImageIcon,
@@ -26,7 +27,13 @@ import {
   toggleLayerLock,
   toggleLayerVisibility,
 } from '../layers/studioLayers';
-import { QuestionSlide, StudioLayerId, TemplateSettings } from '../types/quiz';
+import {
+  DynamicCaptionStyle,
+  IntroHookStyle,
+  QuestionSlide,
+  StudioLayerId,
+  TemplateSettings,
+} from '../types/quiz';
 import { triggerHaptic } from '../utils/haptics';
 
 interface LayerManagerPanelProps {
@@ -43,6 +50,8 @@ interface LayerManagerPanelProps {
 
 function getLayerIcon(id: StudioLayerId): React.FC<{ className?: string }> {
   switch (id) {
+    case 'introHook':
+      return Clapperboard;
     case 'background':
       return ImageIcon;
     case 'slideMedia':
@@ -594,25 +603,185 @@ export const LayerManagerPanel: React.FC<LayerManagerPanelProps> = ({
       );
     }
 
-    if (layerId === 'captions') {
+    if (layerId === 'introHook') {
+      const hookEnabled = Boolean(template.showIntroHook && !template.hiddenLayers?.introHook);
+      const curStyle: IntroHookStyle = template.introHookStyle || 'card';
       return (
-        <div className="mt-2.5 pt-2.5 border-t border-[var(--pline)] text-[11px] space-y-2">
-          <label className="block space-y-1">
-            <span className="flex justify-between font-bold text-[var(--pmuted)]">
-              <span>الارتفاع العمودي للترجمة الحية Y</span>
-              <span className="font-mono-nums">{Math.round(template.dynamicCaptionY ?? 85)}%</span>
+        <div className="mt-2.5 pt-2.5 border-t border-[var(--pline)] text-[11px] space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-[var(--ptxt)]">
+              {hookEnabled ? 'مفعّلة كطبقة مستقلة عن السؤال الأول' : 'طبقة الهوك متوقفة حالياً'}
             </span>
-            <input
-              type="range"
-              min={12}
-              max={93}
-              value={template.dynamicCaptionY ?? 85}
-              onChange={(e) =>
-                onUpdateTemplate({ ...template, dynamicCaptionY: Number(e.target.value) })
-              }
-              className="w-full accent-[#00B050]"
-            />
-          </label>
+            <button
+              type="button"
+              onClick={() => onUpdateTemplate(toggleLayerVisibility(template, 'introHook'), true)}
+              className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${
+                hookEnabled
+                  ? 'bg-[#00B050]/18 border-[#00B050] text-[#00B050] dark:text-[#6ee7b7]'
+                  : 'bg-[var(--panel)] border-[var(--pline)] text-[var(--ptxt)] hover:border-[#00B050]'
+              }`}
+            >
+              {hookEnabled ? 'إيقاف مؤقت' : 'تفعيل الهوك'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-1">
+            {(
+              [
+                { id: 'card', label: 'بطاقة مستقلة 🎯' },
+                { id: 'channelBumper', label: 'شاشة قناة 🎬' },
+                { id: 'instantViral', label: 'فوق سؤال 1 ⚡' },
+              ] as { id: IntroHookStyle; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() =>
+                  onUpdateTemplate(
+                    {
+                      ...template,
+                      showIntroHook: true,
+                      introHookStyle: opt.id,
+                      hiddenLayers: template.hiddenLayers
+                        ? { ...template.hiddenLayers, introHook: undefined }
+                        : undefined,
+                    },
+                    true
+                  )
+                }
+                className={`px-1.5 py-1.5 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                  curStyle === opt.id
+                    ? 'bg-[#00B050]/18 border-[#00B050] text-[#00B050] dark:text-[#6ee7b7]'
+                    : 'bg-[var(--panel)] border-[var(--pline)] text-[var(--pmuted)] hover:text-[var(--ptxt)]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <input
+            type="text"
+            value={template.introHookText ?? ''}
+            onChange={(e) =>
+              onUpdateTemplate({ ...template, introHookText: e.target.value })
+            }
+            placeholder="نص الهوك الافتتاحي..."
+            className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--panel)] border border-[var(--pline)] text-[11px] text-[var(--ptxt)] focus:border-[#00B050] focus:outline-none"
+          />
+
+          {curStyle !== 'instantViral' && (
+            <label className="block space-y-1">
+              <span className="flex justify-between font-bold text-[var(--pmuted)]">
+                <span>مدة المقدمة قبل السؤال 1</span>
+                <span className="font-mono-nums">{(template.introHookDuration ?? 1.8).toFixed(1)} ث</span>
+              </span>
+              <input
+                type="range"
+                min={0.6}
+                max={5.0}
+                step={0.2}
+                value={template.introHookDuration ?? 1.8}
+                onChange={(e) =>
+                  onUpdateTemplate({ ...template, introHookDuration: Number(e.target.value) })
+                }
+                className="w-full accent-[#00B050]"
+              />
+            </label>
+          )}
+
+          {template.showIntroHook && (
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                const nextHidden = { ...(template.hiddenLayers ?? {}) };
+                delete nextHidden.introHook;
+                onUpdateTemplate(
+                  {
+                    ...template,
+                    showIntroHook: false,
+                    introHookAudio: undefined,
+                    hiddenLayers: Object.keys(nextHidden).length > 0 ? nextHidden : undefined,
+                  },
+                  true
+                );
+              }}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500/12 border border-rose-500/35 text-rose-300 text-[11px] font-bold cursor-pointer hover:bg-rose-500/20"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>حذف طبقة الهوك والمقدمة فقط (دون حذف السؤال 1)</span>
+            </button>
+          )}
+        </div>
+      );
+    }
+
+    if (layerId === 'captions') {
+      const captionsOn = Boolean(template.showDynamicCaptions && !template.hiddenLayers?.captions);
+      return (
+        <div className="mt-2.5 pt-2.5 border-t border-[var(--pline)] text-[11px] space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-bold text-[var(--ptxt)]">
+              {captionsOn ? 'الكابشن السفلي مفعّل' : 'الكابشن السفلي متوقف (افتراضي)'}
+            </span>
+            <button
+              type="button"
+              onClick={() => onUpdateTemplate(toggleLayerVisibility(template, 'captions'), true)}
+              className={`px-2.5 py-1 rounded-lg border font-bold cursor-pointer ${
+                captionsOn
+                  ? 'bg-rose-500/15 border-rose-500/40 text-rose-300'
+                  : 'bg-[#00B050]/20 border-[#00B050] text-[#00B050] dark:text-[#6ee7b7]'
+              }`}
+            >
+              {captionsOn ? 'إيقاف الكابشن' : 'تفعيل الكابشن الآن'}
+            </button>
+          </div>
+          {captionsOn && (
+            <>
+              <div className="grid grid-cols-2 gap-1">
+                {(
+                  [
+                    { id: 'viralPop', label: 'فيرال سريع ⚡' },
+                    { id: 'boldYellow', label: 'أصفر عريض' },
+                    { id: 'pillKaraoke', label: 'كاريوكي' },
+                    { id: 'cleanGlass', label: 'زجاجي أنيق' },
+                  ] as { id: DynamicCaptionStyle; label: string }[]
+                ).map((st) => (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() =>
+                      onUpdateTemplate({ ...template, dynamicCaptionStyle: st.id }, true)
+                    }
+                    className={`px-2 py-1 rounded-lg border text-[10px] font-bold cursor-pointer ${
+                      (template.dynamicCaptionStyle || 'pillKaraoke') === st.id
+                        ? 'bg-[#00B050]/18 border-[#00B050] text-[#00B050] dark:text-[#6ee7b7]'
+                        : 'bg-[var(--panel)] border-[var(--pline)] text-[var(--pmuted)]'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+              <label className="block space-y-1">
+                <span className="flex justify-between font-bold text-[var(--pmuted)]">
+                  <span>الارتفاع العمودي للترجمة الحية Y</span>
+                  <span className="font-mono-nums">{Math.round(template.dynamicCaptionY ?? 85)}%</span>
+                </span>
+                <input
+                  type="range"
+                  min={12}
+                  max={93}
+                  value={template.dynamicCaptionY ?? 85}
+                  onChange={(e) =>
+                    onUpdateTemplate({ ...template, dynamicCaptionY: Number(e.target.value) })
+                  }
+                  className="w-full accent-[#00B050]"
+                />
+              </label>
+            </>
+          )}
         </div>
       );
     }

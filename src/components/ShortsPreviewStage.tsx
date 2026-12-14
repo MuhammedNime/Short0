@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
+  Captions,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -2560,6 +2561,38 @@ export const ShortsPreviewStage: React.FC<ShortsPreviewStageProps> = ({
               <Camera className="w-3.5 h-3.5 text-[#00B050]" />
               <span>{isCapturingThumb ? 'جارٍ الحفظ...' : 'غلاف JPG'}</span>
             </button>
+
+            {!isStoryStudio && onUpdateTemplate && (
+              <button
+                type="button"
+                onClick={() => {
+                  triggerHaptic('selection');
+                  const currentlyOn = Boolean(
+                    template.showDynamicCaptions && !template.hiddenLayers?.captions
+                  );
+                  const nextHidden = { ...(template.hiddenLayers ?? {}) };
+                  if (currentlyOn) {
+                    nextHidden.captions = true;
+                  } else {
+                    delete nextHidden.captions;
+                  }
+                  onUpdateTemplate({
+                    ...template,
+                    showDynamicCaptions: !currentlyOn,
+                    hiddenLayers: Object.keys(nextHidden).length > 0 ? nextHidden : undefined,
+                  });
+                }}
+                title="تفعيل أو إيقاف الكابشن السفلي التفاعلي بضغطة واحدة"
+                className={`flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs font-bold border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  Boolean(template.showDynamicCaptions && !template.hiddenLayers?.captions)
+                    ? 'bg-[#00B050]/20 border-[#00B050] text-[#00B050] dark:text-[#6ee7b7]'
+                    : 'bg-[var(--surface)] border-[var(--pline)] text-[var(--pmuted)] hover:text-[var(--ptxt)]'
+                }`}
+              >
+                <Captions className="w-3.5 h-3.5" />
+                <span>الكابشن</span>
+              </button>
+            )}
 
             {!isStoryStudio && onUpdateTemplate && (
               <button

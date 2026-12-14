@@ -114,6 +114,7 @@ interface AiGeneratorPanelProps {
     TemplateSettings,
     | 'aspectRatio'
     | 'showIntroHook'
+    | 'introHookStyle'
     | 'introHookTemplateId'
     | 'introHookText'
     | 'introHookDuration'
@@ -996,9 +997,10 @@ export const AiGeneratorPanel: React.FC<AiGeneratorPanelProps> = ({
     return {
       patch: {
         showIntroHook: true,
+        introHookStyle: currentTemplate?.introHookStyle === 'channelBumper' ? 'channelBumper' : 'card',
         introHookTemplateId: selectedHookId || 'custom',
         introHookText: cleanText,
-        introHookDuration: hookDuration,
+        introHookDuration: Math.max(1.2, hookDuration),
         introHookSfx: hookSfx,
         introHookBadge: activeHookPreset?.badge || 'تحدي سريع ⚡',
         introHookAccentColor: activeHookPreset?.accentColor || '#f59e0b',

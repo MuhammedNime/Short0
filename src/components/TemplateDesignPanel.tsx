@@ -304,6 +304,7 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
   const [isThemesLibraryOpen, setIsThemesLibraryOpen] = useState(false);
   const stagePreviewSnapshotRef = useRef<TemplateSettings | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const bgVideoInputRef = useRef<HTMLInputElement | null>(null);
   const logoInputRef = useRef<HTMLInputElement | null>(null);
   const hookAudioInputRef = useRef<HTMLInputElement | null>(null);
   const endAudioInputRef = useRef<HTMLInputElement | null>(null);
@@ -949,6 +950,18 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
     e.target.value = '';
   };
 
+  const handleUploadBgVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const dataUrl = await readFileAsDataUrl(file);
+    patch({
+      backgroundType: 'video',
+      customBgVideoDataUrl: dataUrl,
+      customBgVideoName: file.name,
+    });
+    e.target.value = '';
+  };
+
   const handleUploadHookAudio = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -1278,7 +1291,6 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
                   timerUrgentDoubleBeat: true,
                   showVideoProgressBar: true,
                   videoProgressBarColor: template.videoProgressBarColor || '#00B050',
-                  showDynamicCaptions: true,
                 });
                 if (onTimingChange && timing) {
                   onTimingChange({
@@ -1288,6 +1300,7 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
                     thinkingDuration: 3.0,
                     suspenseDuration: 0.7,
                     revealHoldDuration: 1.85,
+                    escalatingSpeed: false,
                   });
                 }
                 showToast('تم تفعيل وضع «تحدي ٣ ثوانٍ السريع» + نبض التسرع وشريط التقدم ⚡');
@@ -1304,13 +1317,13 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
             onClick={() => {
               patch({
                 showIntroHook: true,
+                introHookStyle: 'card',
                 introFlashTeaser: true,
                 introHookDuration: 1.6,
                 introHookText:
                   template.introHookText?.trim() || 'انتظر النهاية.. النتيجة ستصدمك! 🤯',
-                showDynamicCaptions: true,
               });
-              showToast('تم تفعيل هوك أول ثانية + الترجمة التفاعلية للانتشار ✓');
+              showToast('تم تفعيل شريحة هوك البداية المستقلة بنجاح ✓');
             }}
             title="ضغطة واحدة لتفعيل ومضة أول ثانية + الهوك الافتتاحي + الترجمة التفاعلية لرفع معدل الاحتفاظ بالمشاهدين"
             className="mr-auto flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-l from-amber-500/20 to-[#00B050]/20 border border-amber-400/50 hover:border-amber-400 text-[10px] font-extrabold text-amber-200 cursor-pointer whitespace-nowrap"
@@ -2062,11 +2075,13 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
         {renderAccordionHeader(
           'backdrop',
           '3. ثيمات القناة والخلفية',
-          template.backgroundType === 'custom'
-            ? 'صورة مخصصة'
-            : template.backgroundType === 'color'
-              ? 'لون ثابت'
-              : PRESET_BACKDROPS.find((b) => b.id === template.presetId)?.label || 'ثيم',
+          template.backgroundType === 'video'
+            ? 'فيديو متحرك'
+            : template.backgroundType === 'custom'
+              ? 'صورة مخصصة'
+              : template.backgroundType === 'color'
+                ? 'لون ثابت'
+                : PRESET_BACKDROPS.find((b) => b.id === template.presetId)?.label || 'ثيم',
           Palette
         )}
         {isSectionOpen('backdrop') && (
@@ -2232,13 +2247,29 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
             onChange={handleUploadBg}
             className="hidden"
           />
+          <input
+            ref={bgVideoInputRef}
+            type="file"
+            accept="video/mp4,video/webm,video/*"
+            onChange={handleUploadBgVideo}
+            className="hidden"
+          />
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-[#00B050] hover:bg-[#00c85b] text-white text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
+            className="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-[#00B050] hover:bg-[#00c85b] text-white text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
           >
             <ImagePlus className="w-4 h-4" />
-            <span>رفع صورة خلفية مخصصة</span>
+            <span>رفع صورة خلفية</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => bgVideoInputRef.current?.click()}
+            className="flex-1 flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg bg-[var(--surface)] hover:border-[#00B050] border border-[var(--pline)] text-[var(--ptxt)] text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
+          >
+            <Video className="w-4 h-4 text-[#00B050]" />
+            <span>رفع فيديو خلفية (MP4/WebM)</span>
           </button>
 
           {template.backgroundType === 'custom' && template.customBgDataUrl && (
@@ -2257,11 +2288,33 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
               <Trash2 className="w-4 h-4" />
             </button>
           )}
+
+          {template.backgroundType === 'video' && template.customBgVideoDataUrl && (
+            <button
+              type="button"
+              onClick={() =>
+                patch({
+                  backgroundType: 'preset',
+                  customBgVideoDataUrl: undefined,
+                  customBgVideoName: undefined,
+                })
+              }
+              title="حذف فيديو الخلفية"
+              className="p-2.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 transition-colors cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" />
+            </button>
+          )}
         </div>
 
         {template.backgroundType === 'custom' && template.customBgName && (
           <p className="text-xs text-[#00B050] dark:text-[#6ee7b7] truncate">
             القالب المرفوع: {template.customBgName}
+          </p>
+        )}
+        {template.backgroundType === 'video' && template.customBgVideoName && (
+          <p className="text-xs text-[#00B050] dark:text-[#6ee7b7] truncate">
+            فيديو الخلفية: {template.customBgVideoName}
           </p>
         )}
 
@@ -2416,6 +2469,61 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
                 </select>
               </label>
             </div>
+          )}
+        </div>
+
+        {/* Opt-in Long-Form Dynamic Round Palette Shift & Banner */}
+        <div className="p-3 rounded-xl bg-[var(--surface)] border border-[var(--pline)] flex flex-col gap-2">
+          <label className="flex items-center justify-between gap-2 cursor-pointer">
+            <div>
+              <div className="text-xs font-bold text-[var(--ptxt)]">
+                تنويع إضاءة وألوان الجولات تلقائياً (للفيديوهات الطويلة 🎨)
+              </div>
+              <div className="text-[10px] text-[var(--pmuted)]">
+                يبدّل لون التوهج الجوي تدريجياً كل عدة أسئلة لمنع الملل البصري في الفيديوهات الطويلة
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={Boolean(template.roundThemeShift)}
+              onChange={(e) => {
+                triggerHaptic('selection');
+                patch({ roundThemeShift: e.target.checked });
+              }}
+              className="w-4 h-4 accent-[#00B050] rounded cursor-pointer shrink-0"
+            />
+          </label>
+
+          <label className="flex items-center justify-between gap-2 cursor-pointer pt-1 border-t border-[var(--pline)]/50">
+            <span className="text-[11px] font-semibold text-[var(--ptxt)]">
+              إظهار شارة عنوان الجولة أعلى الشاشة (الجولة 1، الجولة 2 ⚡)
+            </span>
+            <input
+              type="checkbox"
+              checked={Boolean(template.roundDividerBanner)}
+              onChange={(e) => {
+                triggerHaptic('selection');
+                patch({ roundDividerBanner: e.target.checked });
+              }}
+              className="w-4 h-4 accent-[#00B050] rounded cursor-pointer shrink-0"
+            />
+          </label>
+
+          {(template.roundThemeShift || template.roundDividerBanner) && (
+            <label className="flex items-center justify-between gap-2 pt-1 border-t border-[var(--pline)]/50 text-[11px]">
+              <span className="text-[var(--pmuted)] font-bold">عدد الأسئلة في كل جولة:</span>
+              <select
+                value={template.roundThemeInterval ?? 5}
+                onChange={(e) => patch({ roundThemeInterval: parseInt(e.target.value, 10) })}
+                className="px-2 py-1 rounded-lg bg-[var(--panel)] border border-[var(--pline)] text-[11px] font-bold text-[var(--ptxt)]"
+              >
+                {[3, 4, 5, 7, 10].map((n) => (
+                  <option key={n} value={n}>
+                    كل {n} أسئلة
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
         </div>
           </div>
@@ -2682,6 +2790,56 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
             />
             <span className="text-xs text-[var(--ptxt)]">
               ضبط تلقائي لحجم النص الطويل لمنع خروجه عن الصندوق (Auto-Fit)
+            </span>
+          </label>
+
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(template.questionKaraokeHighlight)}
+                onChange={(e) => {
+                  patch({ questionKaraokeHighlight: e.target.checked });
+                  if (e.target.checked) triggerLiveStagePhasePreview('question');
+                }}
+                className="w-4 h-4 accent-[#00B050] rounded cursor-pointer"
+              />
+              <span className="text-xs text-[var(--ptxt)]">
+                تظليل كلمات السؤال متزامناً مع النطق (Karaoke ✨)
+              </span>
+            </label>
+            {template.questionKaraokeHighlight && (
+              <input
+                type="color"
+                value={template.questionKaraokeColor || '#FACC15'}
+                onChange={(e) => patch({ questionKaraokeColor: e.target.value }, false)}
+                title="لون تظليل الكلمة المنطوقة"
+                className="w-6 h-6 rounded bg-transparent border-0 cursor-pointer shrink-0"
+              />
+            )}
+          </div>
+
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(template.imageSmartBackdrop)}
+              onChange={(e) => patch({ imageSmartBackdrop: e.target.checked })}
+              className="w-4 h-4 accent-[#00B050] rounded cursor-pointer"
+            />
+            <span className="text-xs text-[var(--ptxt)]">
+              خلفية ضبابية ذكية خلف صور الأسئلة (تملأ الإطار بدون فراغات 🖼️)
+            </span>
+          </label>
+
+          <label className="flex items-center gap-2 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(template.imageCinematicZoom)}
+              onChange={(e) => patch({ imageCinematicZoom: e.target.checked })}
+              className="w-4 h-4 accent-[#00B050] rounded cursor-pointer"
+            />
+            <span className="text-xs text-[var(--ptxt)]">
+              زوم سينمائي بطيء ولمعة كشف على صور الأسئلة 🎬
             </span>
           </label>
 
@@ -2956,6 +3114,7 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
             <option value="glitchFlash">وميض رقمي خاطف (Glitch Flash 📺)</option>
             <option value="shutterSplit">إغلاق عدسة سينمائي (Shutter Split 🎬)</option>
             <option value="zoomPunch">ضربة زوم مفاجئة (Zoom Punch 💥)</option>
+            <option value="cinemaFlash">فلاش سينمائي دافئ (Cinema Flash ⚡)</option>
           </select>
         </label>
 
@@ -3590,6 +3749,98 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
               </button>
             </div>
 
+        {timing && onTimingChange && (
+          <div className="p-3 rounded-xl bg-[var(--surface)] border border-[#00B050]/35 flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-[var(--ptxt)]">
+                مدة العداد قبل كشف الجواب (بالثواني) ⏱️
+              </span>
+              <span className="text-xs font-extrabold font-mono-nums text-[#00B050] dark:text-[#6ee7b7]">
+                {Number(timing.thinkingDuration ?? 5)} ثانية
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[3, 5, 7, 10, 12, 15].map((sec) => {
+                const active = Math.abs((timing.thinkingDuration ?? 5) - sec) < 0.05;
+                return (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => {
+                      triggerHaptic('selection');
+                      onTimingChange({
+                        ...timing,
+                        thinkingDuration: sec,
+                        escalatingSpeed: false,
+                      });
+                    }}
+                    className={`px-2.5 py-1 rounded-lg border text-[11px] font-extrabold font-mono-nums cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-[#00B050] border-[#00B050] text-white'
+                        : 'bg-[var(--panel)] border-[var(--pline)] text-[var(--ptxt)] hover:border-[#00B050]'
+                    }`}
+                  >
+                    {sec} ث
+                  </button>
+                );
+              })}
+
+              <label className="mr-auto flex items-center gap-1 text-[11px] text-[var(--pmuted)]">
+                <span>مخصص:</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  step={1}
+                  value={Math.round(timing.thinkingDuration ?? 5)}
+                  onChange={(e) => {
+                    const raw = parseFloat(e.target.value);
+                    if (!Number.isFinite(raw)) return;
+                    const clamped = Math.max(1, Math.min(60, raw));
+                    onTimingChange({
+                      ...timing,
+                      thinkingDuration: clamped,
+                      escalatingSpeed: false,
+                    });
+                  }}
+                  className="w-14 px-2 py-1 rounded-lg bg-[var(--panel)] border border-[var(--pline)] text-center text-xs font-extrabold font-mono-nums text-[var(--ptxt)] focus:border-[#00B050] focus:outline-none"
+                />
+                <span>ث</span>
+              </label>
+            </div>
+
+            <input
+              type="range"
+              min={1}
+              max={30}
+              step={0.5}
+              value={Math.min(30, Math.max(1, timing.thinkingDuration ?? 5))}
+              onChange={(e) =>
+                onTimingChange({
+                  ...timing,
+                  thinkingDuration: parseFloat(e.target.value),
+                  escalatingSpeed: false,
+                })
+              }
+              className="w-full accent-[#00B050]"
+            />
+
+            {timing.escalatingSpeed && (
+              <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-500/12 border border-amber-500/35 text-[10.5px] text-amber-200">
+                <span>تنبيه: التسريع التلقائي مفعّل ويُقصر الوقت في الأسئلة التالية.</span>
+                <button
+                  type="button"
+                  onClick={() => onTimingChange({ ...timing, escalatingSpeed: false })}
+                  className="px-2 py-0.5 rounded bg-amber-500/25 hover:bg-amber-500/35 font-bold shrink-0 cursor-pointer"
+                >
+                  تثبيت المدة
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-2.5">
           <label className="flex flex-col gap-1">
             <span className="text-xs text-[var(--pmuted)]">شكل العد التنازلي</span>
@@ -3897,7 +4148,7 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
             className="w-4 h-4 accent-[#00B050] rounded cursor-pointer"
           />
           <span className="text-xs text-[var(--ptxt)]">
-            تفعيل فيديو العداد الأصلي المدمج (عند ضبط المؤقت على 5 ثوانٍ)
+            تفعيل فيديو العداد الأصلي المدمج
           </span>
         </label>
 
@@ -3928,6 +4179,21 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
           />
           <span className="text-xs text-[var(--ptxt)]">
             موجة صدمة ضوئية متسعة حول الجواب الصحيح عند الكشف 💫
+          </span>
+        </label>
+
+        <label className="flex items-center gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={Boolean(template.correctRevealSheen)}
+            onChange={(e) => {
+              patch({ correctRevealSheen: e.target.checked });
+              if (e.target.checked) triggerLiveStagePhasePreview('reveal');
+            }}
+            className="w-4 h-4 accent-[#00B050] rounded cursor-pointer"
+          />
+          <span className="text-xs text-[var(--ptxt)]">
+            لمعة ذهبية ونجوم متلألئة على صندوق الإجابة الصحيحة ✨
           </span>
         </label>
 

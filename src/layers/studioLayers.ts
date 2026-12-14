@@ -22,6 +22,14 @@ export interface StudioLayerMeta {
 
 export const STUDIO_LAYERS_CATALOG: StudioLayerMeta[] = [
   {
+    id: 'introHook',
+    label: 'طبقة الهوك والمقدمة (مستقلة قبل سؤال 1)',
+    subtitle: 'شريحة المقدمة والهوك — منفصلة تماماً عن السؤال الأول وصوته',
+    scope: 'project',
+    templateSectionId: 'introEnd',
+    zOrder: 11,
+  },
+  {
     id: 'overlays',
     label: 'طبقة الإضافات والتقدم',
     subtitle: 'شريط التقدم، مقياس الذكاء، لوحة النقاط، التفاعلات',
@@ -138,6 +146,8 @@ export function isLayerHidden(
       return template.timerStyle === 'none';
     case 'presenter':
       return !template.presenterEnabled && !template.aiPresenter?.enabled;
+    case 'introHook':
+      return !template.showIntroHook;
     case 'captions':
       return !template.showDynamicCaptions;
     case 'slideMedia':
@@ -155,7 +165,10 @@ export function toggleLayerVisibility(
   template: TemplateSettings,
   layerId: StudioLayerId
 ): TemplateSettings {
-  const currentlyHidden = Boolean(template.hiddenLayers?.[layerId]);
+  const currentlyHidden =
+    layerId === 'badge' || layerId === 'captions' || layerId === 'introHook'
+      ? isLayerHidden(template, layerId)
+      : Boolean(template.hiddenLayers?.[layerId]);
   const nextHidden = !currentlyHidden;
   const nextHiddenMap: Partial<Record<StudioLayerId, boolean>> = {
     ...(template.hiddenLayers ?? {}),
@@ -172,8 +185,13 @@ export function toggleLayerVisibility(
 
   if (layerId === 'badge') {
     next.showBadge = !nextHidden;
-  } else if (layerId === 'captions' && !nextHidden) {
-    next.showDynamicCaptions = true;
+  } else if (layerId === 'captions') {
+    next.showDynamicCaptions = !nextHidden;
+  } else if (layerId === 'introHook') {
+    next.showIntroHook = !nextHidden;
+    if (!nextHidden && !next.introHookStyle) {
+      next.introHookStyle = 'card';
+    }
   }
 
   return next;
