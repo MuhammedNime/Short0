@@ -91,7 +91,7 @@ jobs:
             const fs = require("fs");
             const appId = process.env.APP_ID || "com.quizpro.shortstudio3";
             const runNum = parseInt(process.env.RUN_NUM || "1", 10) || 1;
-            const versionCode = 10000 + runNum;
+            const versionCode = 20000 + runNum;
 
             // 1. Patch AndroidManifest.xml with required permissions, optional hardware features, BackgroundWorkService, clean backup, and unique deep-link scheme
             const manifestPath = "android/app/src/main/AndroidManifest.xml";
@@ -142,6 +142,14 @@ jobs:
               fs.writeFileSync(varsPath, v);
             }
 
+            // 2b. Increase Gradle daemon heap for smooth Debug + Release builds
+            const gradlePropsPath = "android/gradle.properties";
+            if (fs.existsSync(gradlePropsPath)) {
+              let gp = fs.readFileSync(gradlePropsPath, "utf8");
+              gp = gp.replace(/-Xmx\d+m/, "-Xmx2048m");
+              fs.writeFileSync(gradlePropsPath, gp);
+            }
+
             // 3. Patch app/build.gradle with explicit appId, universal ABI, monotonic versionCode, and unified v1+v2 signingConfigs
             const gradlePath = "android/app/build.gradle";
             let g = fs.readFileSync(gradlePath, "utf8");
@@ -158,7 +166,8 @@ jobs:
             }
 
             if (!g.includes("signingConfigs")) {
-              const signingBlock = `    signingConfigs {\n        debug {\n            enableV1Signing = true\n            enableV2Signing = true\n            enableV3Signing = true\n            if (System.getenv("ANDROID_KEYSTORE_PATH")) {\n                storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))\n                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n                keyAlias (System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("ANDROID_KEYSTORE_ALIAS"))\n                keyPassword (System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD"))\n            } else {\n                storeType "PKCS12"\n                storeFile file("ci-sideload.p12")\n                storePassword "android"\n                keyAlias "quizpro"\n                keyPassword "android"\n            }\n        }\n        release {\n            enableV1Signing = true\n            enableV2Signing = true\n            enableV3Signing = true\n            if (System.getenv("ANDROID_KEYSTORE_PATH")) {\n                storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))\n                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n                keyAlias (System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("ANDROID_KEYSTORE_ALIAS"))\n                keyPassword (System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD"))\n            } else {\n                storeType "PKCS12"\n                storeFile file("ci-sideload.p12")\n                storePassword "android"\n                keyAlias "quizpro"\n                keyPassword "android"\n            }\n        }\n    }\n    buildTypes {`;
+              const customKeyCheck = `System.getenv("ANDROID_KEYSTORE_PATH") && new File(System.getenv("ANDROID_KEYSTORE_PATH")).exists() && System.getenv("ANDROID_KEYSTORE_PASSWORD") && (System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("ANDROID_KEYSTORE_ALIAS"))`;
+              const signingBlock = `    signingConfigs {\n        debug {\n            enableV1Signing = true\n            enableV2Signing = true\n            if (${customKeyCheck}) {\n                storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))\n                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n                keyAlias (System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("ANDROID_KEYSTORE_ALIAS"))\n                keyPassword (System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD"))\n            } else {\n                storeType "PKCS12"\n                storeFile file("ci-sideload.p12")\n                storePassword "android"\n                keyAlias "quizpro"\n                keyPassword "android"\n            }\n        }\n        release {\n            enableV1Signing = true\n            enableV2Signing = true\n            if (${customKeyCheck}) {\n                storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))\n                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")\n                keyAlias (System.getenv("ANDROID_KEY_ALIAS") ?: System.getenv("ANDROID_KEYSTORE_ALIAS"))\n                keyPassword (System.getenv("ANDROID_KEY_PASSWORD") ?: System.getenv("ANDROID_KEYSTORE_PASSWORD"))\n            } else {\n                storeType "PKCS12"\n                storeFile file("ci-sideload.p12")\n                storePassword "android"\n                keyAlias "quizpro"\n                keyPassword "android"\n            }\n        }\n    }\n    buildTypes {`;
               g = g.replace("    buildTypes {", signingBlock);
               g = g.replace(
                 /buildTypes\s*\{\s*release\s*\{/,
@@ -211,6 +220,15 @@ jobs:
             done
           fi
 
+      - name: Ensure Android SDK 36 & licenses
+        run: |
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(command -v sdkmanager || ls -1 "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | tail -n 1 || true)"
+          if [ -n "$SDKMANAGER" ] && [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "platforms;android-35" "build-tools;36.0.0" "platform-tools"
+          fi
+
       - name: Build Android Debug & Release APKs
         working-directory: android
         env:
@@ -219,12 +237,12 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS || '' }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD || '' }}
         run: |
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
             printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > /tmp/release.keystore
             export ANDROID_KEYSTORE_PATH="/tmp/release.keystore"
           fi
           chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease --no-daemon
+          ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace
           rm -f /tmp/release.keystore
 
       - name: Prepare & verify APK release files
@@ -273,7 +291,7 @@ jobs:
           name: ${{ steps.release_meta.outputs.name }}
           body: |
             تم بناء تطبيق **استوديو كويز برو (QuizPro Reels Studio)** تلقائياً (الإصدار `1.0.${{ github.run_number }}` · معرّف الحزمة `com.quizpro.shortstudio3`):
-            - **`quizpro-reels-release.apk`**: النسخة المعتمدة والموقّعة بتوقيع ثابت (v1+v2+v3) للتثبيت المباشر على أندرويد.
+            - **`quizpro-reels-release.apk`**: النسخة المعتمدة والموقّعة بتوقيع ثابت (v1+v2) للتثبيت المباشر على أندرويد.
             - **`quizpro-reels-debug.apk`**: نسخة Debug للاختبار (بنفس مفتاح التوقيع).
           make_latest: true
           files: |
