@@ -104,6 +104,7 @@ export async function checkLatestAppUpdate(): Promise<AppUpdateCheckResult> {
     const latestVersion = extractVersionFromRelease(payload);
     const assets = Array.isArray(payload.assets) ? payload.assets : [];
     const preferredApk =
+      assets.find((a) => /quizforge-pro.*-release\.apk$/i.test(a.name || '')) ??
       assets.find((a) => /quizforge-pro-release\.apk$/i.test(a.name || '')) ??
       assets.find((a) => /release.*\.apk$/i.test(a.name || '')) ??
       assets.find((a) => /\.apk$/i.test(a.name || ''));

@@ -1,4 +1,4 @@
-package com.quizforge.prostudio4;
+package com.quizforge.studio5;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -16,8 +16,8 @@ import android.os.PowerManager;
 import androidx.core.app.NotificationCompat;
 
 public class BackgroundWorkService extends Service {
-    public static final String ACTION_START_OR_UPDATE = "com.quizforge.prostudio4.action.START_OR_UPDATE";
-    public static final String ACTION_STOP = "com.quizforge.prostudio4.action.STOP";
+    public static final String ACTION_START_OR_UPDATE = "com.quizforge.studio5.action.START_OR_UPDATE";
+    public static final String ACTION_STOP = "com.quizforge.studio5.action.STOP";
     public static final String EXTRA_LABEL = "extra_label";
     public static final String EXTRA_PROGRESS = "extra_progress";
 

@@ -1,4 +1,4 @@
-package com.quizforge.prostudio4;
+package com.quizforge.studio5;
 
 import android.Manifest;
 import android.annotation.SuppressLint;
@@ -221,6 +221,7 @@ public class MainActivity extends BridgeActivity {
         Uri data = intent.getData();
         if (data == null) return;
         if ((getPackageName().equals(data.getScheme())
+                || "com.quizforge.studio5".equals(data.getScheme())
                 || "com.quizforge.prostudio4".equals(data.getScheme())
                 || "com.quizpro.shortstudio3".equals(data.getScheme()))
                 && "youtube-auth".equals(data.getHost())) {
@@ -683,7 +684,7 @@ public class MainActivity extends BridgeActivity {
                 obj.put("versionName", info.versionName != null ? info.versionName : "1.0.0");
                 return obj.toString();
             } catch (Exception e) {
-                return "{\"packageName\":\"com.quizforge.prostudio4\",\"versionCode\":0,\"versionName\":\"1.0.0\"}";
+                return "{\"packageName\":\"com.quizforge.studio5\",\"versionCode\":0,\"versionName\":\"1.0.0\"}";
             }
         }
 

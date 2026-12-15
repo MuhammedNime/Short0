@@ -214,6 +214,10 @@ function hasAnyEmbeddedTextAiKeys(): boolean {
   );
 }
 
+export function hasEmbeddedClientAiKeys(): boolean {
+  return hasAnyEmbeddedTextAiKeys();
+}
+
 function extractClientJsonPayload(rawText: string): unknown {
   const cleaned = rawText
     .replace(/^```(?:json)?\s*/i, '')
@@ -531,7 +535,7 @@ export function isNativeApkRuntime(): boolean {
   return Boolean(w.Capacitor?.isNativePlatform?.() || w.AndroidNativeBridge);
 }
 
-function isStaticPagesRuntime(): boolean {
+export function isStaticPagesRuntime(): boolean {
   if (typeof window === 'undefined') return false;
   const host = window.location.hostname.toLowerCase();
   return host.endsWith('.github.io') || host === 'github.io';
@@ -4368,4 +4372,73 @@ ${avoidList.length > 0 ? `تجنب تكرار: ${avoidList.slice(0, 20).join(' |
   recordRecentAiQuestions(plan.slides.map((s) => s.question));
   return { plan, provider: data.provider, model: data.model };
 }
+
+export async function runClientAiJsonPrompt<T>(params: {
+  systemInstruction: string;
+  userPrompt: string;
+  temperature?: number;
+  parseAndValidate: (payload: unknown) => T;
+}): Promise<T> {
+  if (!hasAnyEmbeddedTextAiKeys()) {
+    throw new AiApiError(
+      'لتوليد السلاسل داخل التطبيق (APK)، أضف GEMINI_API_KEY أو GROQ_API_KEY في GitHub Secrets ثم أعد البناء، أو اربط رابط خادم ويب فعال.',
+      0,
+      false
+    );
+  }
+
+  let lastErr: unknown = null;
+
+  if (EMBEDDED_CLIENT_GEMINI_KEYS.length > 0) {
+    try {
+      const { GoogleGenAI, ThinkingLevel } = await import('@google/genai');
+      const rawText = await runApkGeminiWithRotation(async (apiKey) => {
+        const ai = new GoogleGenAI({ apiKey });
+        const temperature = params.temperature ?? 0.75;
+        try {
+          const resp = await ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: params.userPrompt,
+            config: {
+              temperature,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              systemInstruction: params.systemInstruction,
+              responseMimeType: 'application/json',
+            },
+          });
+          return resp.text ?? '{}';
+        } catch {
+          const resp = await ai.models.generateContent({
+            model: 'gemini-3.5-flash-lite',
+            contents: params.userPrompt,
+            config: {
+              temperature,
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              systemInstruction: params.systemInstruction,
+              responseMimeType: 'application/json',
+            },
+          });
+          return resp.text ?? '{}';
+        }
+      });
+      const parsed = extractClientJsonPayload(rawText);
+      return params.parseAndValidate(parsed);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  if (EMBEDDED_CLIENT_GROQ_KEYS.length > 0 || EMBEDDED_CLIENT_OPENROUTER_KEYS.length > 0) {
+    try {
+      const parsed = await runApkExternalJsonFallback(params.systemInstruction, params.userPrompt);
+      return params.parseAndValidate(parsed);
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  if (lastErr instanceof AiApiError) throw lastErr;
+  throw formatGeminiClientError(lastErr ?? new Error('تعذر إتمام التوليد بالذكاء الاصطناعي.'));
+}
+
 

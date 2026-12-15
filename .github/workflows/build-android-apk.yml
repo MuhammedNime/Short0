@@ -76,22 +76,22 @@ jobs:
             const fs = require("fs");
             const c = fs.readFileSync("capacitor.config.ts", "utf8");
             const m = c.match(/appId:\s*[\x27"]([^\x27"]+)[\x27"]/);
-            console.log(m ? m[1] : "com.quizforge.prostudio4");
+            console.log(m ? m[1] : "com.quizforge.studio5");
           ')
           APP_PKG_PATH=$(echo "$APP_ID" | tr "." "/")
           rm -rf android/app/src/main/java/com/getcapacitor
           mkdir -p "android/app/src/main/java/$APP_PKG_PATH"
-          sed -e "s/^package [^;]*;/package ${APP_ID};/" -e "s/com\.quizpro\.reelsstudio1/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio2/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio3/${APP_ID}/g" -e "s/com\.quizforge\.prostudio4/${APP_ID}/g" android-native/MainActivity.java > "android/app/src/main/java/$APP_PKG_PATH/MainActivity.java"
-          sed -e "s/^package [^;]*;/package ${APP_ID};/" -e "s/com\.quizpro\.reelsstudio1/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio2/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio3/${APP_ID}/g" -e "s/com\.quizforge\.prostudio4/${APP_ID}/g" android-native/BackgroundWorkService.java > "android/app/src/main/java/$APP_PKG_PATH/BackgroundWorkService.java"
+          sed -e "s/^package [^;]*;/package ${APP_ID};/" -e "s/com\.quizpro\.reelsstudio1/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio2/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio3/${APP_ID}/g" -e "s/com\.quizforge\.prostudio4/${APP_ID}/g" -e "s/com\.quizforge\.studio5/${APP_ID}/g" android-native/MainActivity.java > "android/app/src/main/java/$APP_PKG_PATH/MainActivity.java"
+          sed -e "s/^package [^;]*;/package ${APP_ID};/" -e "s/com\.quizpro\.reelsstudio1/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio2/${APP_ID}/g" -e "s/com\.quizpro\.shortstudio3/${APP_ID}/g" -e "s/com\.quizforge\.prostudio4/${APP_ID}/g" -e "s/com\.quizforge\.studio5/${APP_ID}/g" android-native/BackgroundWorkService.java > "android/app/src/main/java/$APP_PKG_PATH/BackgroundWorkService.java"
           mkdir -p android/app/src/main/res/xml
           cp android-native/file_paths.xml android/app/src/main/res/xml/file_paths.xml
 
           # Copy dedicated persistent signing keystore so every build keeps the exact same signature for clean in-place updates
-          cp android-native/quizforge-release.p12 android/app/quizforge-release.p12
+          cp android-native/quizforge-studio5.p12 android/app/quizforge-studio5.p12
 
           APP_ID="$APP_ID" RUN_NUM="${{ github.run_number }}" node -e '
             const fs = require("fs");
-            const appId = process.env.APP_ID || "com.quizforge.prostudio4";
+            const appId = process.env.APP_ID || "com.quizforge.studio5";
             const runNum = parseInt(process.env.RUN_NUM || "1", 10) || 1;
             const versionCode = 10000 + runNum;
 
@@ -143,11 +143,11 @@ jobs:
             }
             fs.writeFileSync(manifestPath, m);
 
-            // 2. Patch variables.gradle: keep compileSdk 36 for AndroidX, use stable targetSdk 35 for broad OEM compatibility
+            // 2. Patch variables.gradle: keep compileSdk 36 for AndroidX, use stable targetSdk 34 for maximal OEM compatibility
             const varsPath = "android/variables.gradle";
             if (fs.existsSync(varsPath)) {
               let v = fs.readFileSync(varsPath, "utf8");
-              v = v.replace(/targetSdkVersion\s*=\s*\d+/, "targetSdkVersion = 35");
+              v = v.replace(/targetSdkVersion\s*=\s*\d+/, "targetSdkVersion = 34");
               fs.writeFileSync(varsPath, v);
             }
 
@@ -176,7 +176,7 @@ jobs:
 
             if (!g.includes("signingConfigs")) {
               const customKeyCheck = `System.getenv("QUIZFORGE_KEYSTORE_PATH") && new File(System.getenv("QUIZFORGE_KEYSTORE_PATH")).exists() && System.getenv("QUIZFORGE_KEYSTORE_PASSWORD") && System.getenv("QUIZFORGE_KEY_ALIAS")`;
-              const signingBlock = `    signingConfigs {\n        debug {\n            enableV1Signing = true\n            enableV2Signing = true\n            if (${customKeyCheck}) {\n                storeFile file(System.getenv("QUIZFORGE_KEYSTORE_PATH"))\n                storePassword System.getenv("QUIZFORGE_KEYSTORE_PASSWORD")\n                keyAlias System.getenv("QUIZFORGE_KEY_ALIAS")\n                keyPassword (System.getenv("QUIZFORGE_KEY_PASSWORD") ?: System.getenv("QUIZFORGE_KEYSTORE_PASSWORD"))\n            } else {\n                storeType "PKCS12"\n                storeFile file("quizforge-release.p12")\n                storePassword "quizforge2026"\n                keyAlias "quizforge"\n                keyPassword "quizforge2026"\n            }\n        }\n        release {\n            enableV1Signing = true\n            enableV2Signing = true\n            if (${customKeyCheck}) {\n                storeFile file(System.getenv("QUIZFORGE_KEYSTORE_PATH"))\n                storePassword System.getenv("QUIZFORGE_KEYSTORE_PASSWORD")\n                keyAlias System.getenv("QUIZFORGE_KEY_ALIAS")\n                keyPassword (System.getenv("QUIZFORGE_KEY_PASSWORD") ?: System.getenv("QUIZFORGE_KEYSTORE_PASSWORD"))\n            } else {\n                storeType "PKCS12"\n                storeFile file("quizforge-release.p12")\n                storePassword "quizforge2026"\n                keyAlias "quizforge"\n                keyPassword "quizforge2026"\n            }\n        }\n    }\n    buildTypes {`;
+              const signingBlock = `    signingConfigs {\n        debug {\n            enableV1Signing = true\n            enableV2Signing = true\n            enableV3Signing = true\n            if (${customKeyCheck}) {\n                storeFile file(System.getenv("QUIZFORGE_KEYSTORE_PATH"))\n                storePassword System.getenv("QUIZFORGE_KEYSTORE_PASSWORD")\n                keyAlias System.getenv("QUIZFORGE_KEY_ALIAS")\n                keyPassword (System.getenv("QUIZFORGE_KEY_PASSWORD") ?: System.getenv("QUIZFORGE_KEYSTORE_PASSWORD"))\n            } else {\n                storeType "PKCS12"\n                storeFile file("quizforge-studio5.p12")\n                storePassword "quizforge2026"\n                keyAlias "quizforge"\n                keyPassword "quizforge2026"\n            }\n        }\n        release {\n            enableV1Signing = true\n            enableV2Signing = true\n            enableV3Signing = true\n            if (${customKeyCheck}) {\n                storeFile file(System.getenv("QUIZFORGE_KEYSTORE_PATH"))\n                storePassword System.getenv("QUIZFORGE_KEYSTORE_PASSWORD")\n                keyAlias System.getenv("QUIZFORGE_KEY_ALIAS")\n                keyPassword (System.getenv("QUIZFORGE_KEY_PASSWORD") ?: System.getenv("QUIZFORGE_KEYSTORE_PASSWORD"))\n            } else {\n                storeType "PKCS12"\n                storeFile file("quizforge-studio5.p12")\n                storePassword "quizforge2026"\n                keyAlias "quizforge"\n                keyPassword "quizforge2026"\n            }\n        }\n    }\n    buildTypes {`;
               g = g.replace("    buildTypes {", signingBlock);
               g = g.replace(
                 /buildTypes\s*\{\s*release\s*\{/,
@@ -251,33 +251,84 @@ jobs:
           QUIZFORGE_KEY_PASSWORD: ${{ secrets.QUIZFORGE_KEY_PASSWORD || '' }}
         run: |
           if [ -n "$QUIZFORGE_KEYSTORE_BASE64" ] && [ -n "$QUIZFORGE_KEYSTORE_PASSWORD" ] && [ -n "$QUIZFORGE_KEY_ALIAS" ]; then
-            printf '%s' "$QUIZFORGE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > /tmp/release.keystore
-            export QUIZFORGE_KEYSTORE_PATH="/tmp/release.keystore"
+            printf '%s' "$QUIZFORGE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > /tmp/release.keystore || rm -f /tmp/release.keystore
+            if [ -f /tmp/release.keystore ] && keytool -list -keystore /tmp/release.keystore -storepass "$QUIZFORGE_KEYSTORE_PASSWORD" -alias "$QUIZFORGE_KEY_ALIAS" >/dev/null 2>&1; then
+              export QUIZFORGE_KEYSTORE_PATH="/tmp/release.keystore"
+            else
+              echo "WARNING: Custom QUIZFORGE_KEYSTORE_BASE64 failed validation; falling back to bundled persistent keystore."
+              rm -f /tmp/release.keystore
+            fi
           fi
           chmod +x gradlew
           ./gradlew assembleDebug assembleRelease --no-daemon --stacktrace
-          rm -f /tmp/release.keystore
 
-      - name: Prepare & verify APK release files
+      - name: Align, sign (v1+v2+v3) & verify APK release files
+        env:
+          QUIZFORGE_KEYSTORE_PASSWORD: ${{ secrets.QUIZFORGE_KEYSTORE_PASSWORD || '' }}
+          QUIZFORGE_KEY_ALIAS: ${{ secrets.QUIZFORGE_KEY_ALIAS || '' }}
+          QUIZFORGE_KEY_PASSWORD: ${{ secrets.QUIZFORGE_KEY_PASSWORD || '' }}
         run: |
           mkdir -p release-apks
-          cp android/app/build/outputs/apk/debug/app-debug.apk release-apks/quizforge-pro-debug.apk
+          VER="1.0.${{ github.run_number }}"
+          REL_OUT="release-apks/quizforge-pro-v${VER}-release.apk"
+          DBG_OUT="release-apks/quizforge-pro-v${VER}-debug.apk"
+
           if [ ! -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
-            echo "ERROR: Signed app-release.apk was not generated!" >&2
+            echo "ERROR: app-release.apk was not generated!" >&2
             exit 1
           fi
-          cp android/app/build/outputs/apk/release/app-release.apk release-apks/quizforge-pro-release.apk
 
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           BUILD_TOOLS_DIR="$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1 || true)"
-          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/zipalign" ]; then
-            "$BUILD_TOOLS_DIR/zipalign" -c -v 4 release-apks/quizforge-pro-release.apk >/dev/null
-            "$BUILD_TOOLS_DIR/zipalign" -c -v 4 release-apks/quizforge-pro-debug.apk >/dev/null
+          if [ -z "$BUILD_TOOLS_DIR" ] || [ ! -x "$BUILD_TOOLS_DIR/apksigner" ] || [ ! -x "$BUILD_TOOLS_DIR/zipalign" ]; then
+            echo "ERROR: Android build-tools (zipalign/apksigner) not found!" >&2
+            exit 1
           fi
-          if [ -n "$BUILD_TOOLS_DIR" ] && [ -x "$BUILD_TOOLS_DIR/apksigner" ]; then
-            "$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs release-apks/quizforge-pro-release.apk
-            "$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs release-apks/quizforge-pro-debug.apk
+
+          if [ -f /tmp/release.keystore ] && [ -n "$QUIZFORGE_KEYSTORE_PASSWORD" ] && [ -n "$QUIZFORGE_KEY_ALIAS" ]; then
+            SIGN_KS="/tmp/release.keystore"
+            SIGN_PASS="$QUIZFORGE_KEYSTORE_PASSWORD"
+            SIGN_ALIAS="$QUIZFORGE_KEY_ALIAS"
+            SIGN_KEY_PASS="${QUIZFORGE_KEY_PASSWORD:-$QUIZFORGE_KEYSTORE_PASSWORD}"
+          else
+            SIGN_KS="android-native/quizforge-studio5.p12"
+            SIGN_PASS="quizforge2026"
+            SIGN_ALIAS="quizforge"
+            SIGN_KEY_PASS="quizforge2026"
           fi
+
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 android/app/build/outputs/apk/release/app-release.apk "$REL_OUT"
+          "$BUILD_TOOLS_DIR/zipalign" -p -f 4 android/app/build/outputs/apk/debug/app-debug.apk "$DBG_OUT"
+
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$SIGN_KS" \
+            --ks-pass "pass:$SIGN_PASS" \
+            --ks-key-alias "$SIGN_ALIAS" \
+            --key-pass "pass:$SIGN_KEY_PASS" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --min-sdk-version 24 \
+            "$REL_OUT"
+
+          "$BUILD_TOOLS_DIR/apksigner" sign \
+            --ks "$SIGN_KS" \
+            --ks-pass "pass:$SIGN_PASS" \
+            --ks-key-alias "$SIGN_ALIAS" \
+            --key-pass "pass:$SIGN_KEY_PASS" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --min-sdk-version 24 \
+            "$DBG_OUT"
+
+          rm -f /tmp/release.keystore
+
+          "$BUILD_TOOLS_DIR/zipalign" -c -v 4 "$REL_OUT" >/dev/null
+          "$BUILD_TOOLS_DIR/zipalign" -c -v 4 "$DBG_OUT" >/dev/null
+          "$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$REL_OUT"
+          "$BUILD_TOOLS_DIR/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$DBG_OUT"
+          ls -lh release-apks/*.apk
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
@@ -297,15 +348,27 @@ jobs:
             echo "name=Latest APK Build (v1.0.${{ github.run_number }})" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Clean old APK assets from latest release
+        if: steps.release_meta.outputs.tag == 'latest'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          OLD_ASSETS=$(gh release view latest --json assets --jq '.assets[].name' 2>/dev/null || true)
+          for asset in $OLD_ASSETS; do
+            if [[ "$asset" == *.apk ]]; then
+              gh release delete-asset latest "$asset" --yes || true
+            fi
+          done
+
       - name: Publish APK to GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.release_meta.outputs.tag }}
           name: ${{ steps.release_meta.outputs.name }}
           body: |
-            تم بناء تطبيق **كويز فورج برو (QuizForge Pro)** بحزمة جديدة مستقلة وقابلة للتحديث (الإصدار `1.0.${{ github.run_number }}` · معرّف الحزمة `com.quizforge.prostudio4`):
-            - **`quizforge-pro-release.apk`**: النسخة المعتمدة والموقّعة بتوقيع ثابت (v1+v2) للتثبيت المباشر والتحديث المستمر فوق نفسها على أندرويد.
-            - **`quizforge-pro-debug.apk`**: نسخة Debug للاختبار.
+            تم بناء تطبيق **كويز فورج برو (QuizForge Pro)** بحزمة جديدة نظيفة وقابلة للتحديث التلقائي (الإصدار `1.0.${{ github.run_number }}` · معرّف الحزمة `com.quizforge.studio5`):
+            - **`quizforge-pro-v1.0.${{ github.run_number }}-release.apk`**: النسخة المعتمدة والمحاذاة والموقّعة (v1+v2+v3) للتثبيت المباشر والتحديث المستمر فوق نفسها على أندرويد.
+            - **`quizforge-pro-v1.0.${{ github.run_number }}-debug.apk`**: نسخة Debug للاختبار.
           make_latest: true
           files: |
             release-apks/*.apk

@@ -71,7 +71,7 @@ export function getInstalledAppVersionInfo(): InstalledAppVersionInfo {
       const parsed = JSON.parse(raw) as Partial<InstalledAppVersionInfo>;
       if (parsed && typeof parsed.versionName === 'string' && parsed.versionName.trim()) {
         return {
-          packageName: parsed.packageName || 'com.quizforge.prostudio4',
+          packageName: parsed.packageName || 'com.quizforge.studio5',
           versionCode: typeof parsed.versionCode === 'number' && parsed.versionCode > 0 ? parsed.versionCode : fallbackCode,
           versionName: parsed.versionName.trim(),
           isNativeAndroid: true,
@@ -83,7 +83,7 @@ export function getInstalledAppVersionInfo(): InstalledAppVersionInfo {
   }
 
   return {
-    packageName: 'com.quizforge.prostudio4',
+    packageName: 'com.quizforge.studio5',
     versionCode: fallbackCode,
     versionName: fallbackName,
     isNativeAndroid: isAndroidNativeApp(),

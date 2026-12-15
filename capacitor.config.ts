@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.quizforge.prostudio4',
+  appId: 'com.quizforge.studio5',
   appName: 'كويز فورج برو',
   webDir: 'dist',
   server: {
