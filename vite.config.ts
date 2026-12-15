@@ -21,12 +21,12 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
-          id: `${basePath}quizpro-reels-studio`,
-          name: 'استوديو كويز برو',
-          short_name: 'كويز برو',
-          description: 'استوديو كويز برو لصناعة وتصدير فيديوهات الأسئلة والخيارات الأربعة.',
-          theme_color: '#0c0c0c',
-          background_color: '#0c0c0c',
+          id: `${basePath}quizforge-pro-studio`,
+          name: 'كويز فورج برو',
+          short_name: 'كويز فورج',
+          description: 'كويز فورج برو لصناعة وتصدير فيديوهات الأسئلة والخيارات الأربعة.',
+          theme_color: '#0b1530',
+          background_color: '#0b1530',
           display: 'standalone',
           orientation: 'portrait',
           dir: 'rtl',
@@ -60,7 +60,7 @@ export default defineConfig(() => {
           clientsClaim: true,
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-          globIgnores: ['**/data/*.json'],
+          globIgnores: ['**/data/*.json', '**/android-splash-bg.jpg'],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

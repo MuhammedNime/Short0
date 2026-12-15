@@ -33,7 +33,13 @@ import {
   normalizeDirectorPlan,
 } from '../utils/studioDirectorBuilder';
 
-export type AiVoiceName = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+export type AiVoiceName =
+  | 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr'
+  | 'Aoede' | 'Leda' | 'Orus' | 'Callirrhoe' | 'Autonoe'
+  | 'Enceladus' | 'Iapetus' | 'Umbriel' | 'Algieba' | 'Despina'
+  | 'Erinome' | 'Algenib' | 'Rasalgethi' | 'Laomedeia' | 'Achernar'
+  | 'Alnilam' | 'Schedar' | 'Gacrux' | 'Pulcherrima' | 'Achird'
+  | 'Zubenelgenubi' | 'Vindemiatrix' | 'Sadachbia' | 'Sadaltager' | 'Sulafat';
 export type AiVoiceMode = 'questionOnly' | 'questionAndAnswer' | 'full';
 export type AiQuizContentType =
   | 'general'
@@ -68,11 +74,36 @@ export type AiQuizContentType =
   | 'teamBattle';
 
 export const AI_VOICE_OPTIONS: { id: AiVoiceName; label: string }[] = [
-  { id: 'Kore', label: 'كوري (واضح واحترافي)' },
-  { id: 'Puck', label: 'باك (حماسي سريع)' },
-  { id: 'Charon', label: 'شارون (عميق رصين)' },
-  { id: 'Zephyr', label: 'زيفير (هادئ سلس)' },
-  { id: 'Fenrir', label: 'فنرير (جهوري قوي)' },
+  { id: 'Kore', label: 'كوري — واضح واحترافي (نسائي)' },
+  { id: 'Puck', label: 'باك — حماسي سريع (شبابي)' },
+  { id: 'Charon', label: 'شارون — عميق رصين (إذاعي)' },
+  { id: 'Zephyr', label: 'زيفير — هادئ سلس (نسائي)' },
+  { id: 'Fenrir', label: 'فنرير — جهوري قوي (ملحمي)' },
+  { id: 'Aoede', label: 'أويدي — عذب دافئ (قصصي)' },
+  { id: 'Leda', label: 'ليدا — شبابي مشرق (حيوي)' },
+  { id: 'Orus', label: 'أوروس — وقور متزن (وثائقي)' },
+  { id: 'Callirrhoe', label: 'كاليروي — ناعم ودود (تعليمي)' },
+  { id: 'Autonoe', label: 'أوتونو — واثق مشرق (تقديم)' },
+  { id: 'Enceladus', label: 'إنسيلادوس — عميق هادئ (درامي)' },
+  { id: 'Iapetus', label: 'إيابيتوس — صافي واضح (إخباري)' },
+  { id: 'Umbriel', label: 'أومبرييل — دافئ مريح (مونتاج هادئ)' },
+  { id: 'Algieba', label: 'ألجيبا — فخم سلس (مسابقات كبرى)' },
+  { id: 'Despina', label: 'دسبينا — سلس لطيف (حواري)' },
+  { id: 'Erinome', label: 'إيرينوم — نقي متقن (شرح علمي)' },
+  { id: 'Algenib', label: 'ألجنيب — رخيم غامض (ألغاز وتحقيق)' },
+  { id: 'Rasalgethi', label: 'رأس الجاثي — حكيم متأمل (تاريخي)' },
+  { id: 'Laomedeia', label: 'لاوميديا — متفائل نشيط (شورتس)' },
+  { id: 'Achernar', label: 'آخر النهر — رقيق هادئ (روحاني)' },
+  { id: 'Alnilam', label: 'النيلم — حازم مباشر (تحدي سريع)' },
+  { id: 'Schedar', label: 'شيدار — متزن عملي (بودكاست)' },
+  { id: 'Gacrux', label: 'جاكروكس — ناضج دافئ (حكواتي)' },
+  { id: 'Pulcherrima', label: 'بولشيريما — معبّر حيوي (ترفيهي)' },
+  { id: 'Achird', label: 'أخيرد — قريب للقلب (يوميات)' },
+  { id: 'Zubenelgenubi', label: 'زبانى الجنوب — عفوي طبيعي (تفاعل)' },
+  { id: 'Vindemiatrix', label: 'فينديمياتريكس — لطيف أنيق (ثقافي)' },
+  { id: 'Sadachbia', label: 'سعد الأخبية — متحمس مشوق (مسابقات)' },
+  { id: 'Sadaltager', label: 'سعد التاجر — معرفي واثق (معلومات)' },
+  { id: 'Sulafat', label: 'السلحفاة — دافئ حنون (قصص أطفال)' },
 ];
 
 export interface TtsKeyQuotaInfo {
@@ -1929,7 +1960,7 @@ async function generateTtsDirectlyInApk(
     throw new AiApiError('النص المطلوب تحويله إلى صوت فارغ.', 400);
   }
 
-  const allowedVoices = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'];
+  const allowedVoices = AI_VOICE_OPTIONS.map((v) => v.id) as string[];
   const chosenVoice = allowedVoices.includes(voiceName) ? voiceName : 'Kore';
 
   try {
@@ -4192,7 +4223,7 @@ export async function composeStudioFromBrief(
 تقوم بتحويل طلب المستخدم (وأي أسئلة مرفقة) إلى خطة مشروع متكاملة بصيغة JSON.
 الأنواع المتاحة للشرائح (slideType): clues, multiple, multiple3, trueFalse, oddOneOut, wordCipher, memoryFlash, emojiPuzzle, connectionLink, versus, wouldYouRather, stroopTest, storyScene, quoteCard, dialogue, stickmanScene.
 الثيمات المتاحة (presetId): marathonGrandArena, neonCyber, goldenQuizShow, luxuryGold, natureEmerald, emerald, islamicAndalusian, documentaryNoir, podcastStudio, atlasGeography, futureObservatory, mysteryVault, ancientHistory, cosmicSpace, modernStudio, channelMath, ramadanLantern, crimsonArena, quizProSignature, darkCinematic.
-الأصوات (preferredAiVoice): Kore, Puck, Charon, Fenrir, Zephyr.
+الأصوات (preferredAiVoice): Kore, Puck, Charon, Fenrir, Zephyr, Aoede, Leda, Orus, Callirrhoe, Autonoe, Enceladus, Iapetus, Umbriel, Algieba, Despina, Erinome, Algenib, Rasalgethi, Laomedeia, Achernar, Alnilam, Schedar, Gacrux, Pulcherrima, Achird, Zubenelgenubi, Vindemiatrix, Sadachbia, Sadaltager, Sulafat.
 - للـ clues: options=[تلميح1, تلميح2, تلميح3, الحل], correctIndex=3, explanationText=كشف اللغز.
 - للـ oddOneOut: options=[الرمز المتكرر, الرمز المختلف, تلميح, ''], correctIndex=1.
 - للـ wordCipher: options=[الكلمة السرية, التلميح, 'N حروف', ''], correctIndex=0, cipherVisualMode='opticalGrid'.

@@ -1219,8 +1219,8 @@ export async function ensureQuizFontsLoaded(primaryFont = 'Cairo'): Promise<void
   const families = Array.from(new Set([primaryFont, 'Cairo', 'Tajawal', 'Amiri', 'JetBrains Mono']));
   const loads: Promise<unknown>[] = [];
   for (const fam of families) {
-    const weights = fam === 'JetBrains Mono' ? ['700', '800'] : ['700', '800', '900'];
-    const sizes = fam === 'JetBrains Mono' ? ['42px', '64px'] : ['34px', '52px', '72px'];
+    const weights = fam === 'JetBrains Mono' ? ['700', '800'] : ['400', '700', '800'];
+    const sizes = fam === 'JetBrains Mono' ? ['42px', '64px'] : ['34px', '52px'];
     for (const w of weights) {
       for (const sz of sizes) {
         try {
@@ -2478,6 +2478,84 @@ function drawProceduralPresetDecor(
     bctx.strokeRect(42, 42, W - 84, H - 84);
     bctx.setLineDash([]);
     bctx.restore();
+  } else if (presetId === 'obsidianRoyal' || presetId === 'midnightCobalt' || presetId === 'championsNight') {
+    bctx.save();
+    const beam = bctx.createRadialGradient(W * 0.5, 0, 10, W * 0.5, 0, H * 0.65);
+    beam.addColorStop(0, presetId === 'midnightCobalt' ? 'rgba(250, 204, 21, 0.16)' : 'rgba(56, 189, 248, 0.18)');
+    beam.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    bctx.fillStyle = beam;
+    bctx.fillRect(0, 0, W, H * 0.7);
+    bctx.strokeStyle = presetId === 'midnightCobalt' ? 'rgba(250, 204, 21, 0.28)' : 'rgba(56, 189, 248, 0.24)';
+    bctx.lineWidth = 3;
+    bctx.strokeRect(26, 26, W - 52, H - 52);
+    bctx.restore();
+  } else if (presetId === 'rubyVelvet' || presetId === 'noirCinema16x9') {
+    bctx.save();
+    const spot = bctx.createRadialGradient(W * 0.5, H * 0.28, 20, W * 0.5, H * 0.28, W * 0.55);
+    spot.addColorStop(0, 'rgba(245, 158, 11, 0.16)');
+    spot.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    bctx.fillStyle = spot;
+    bctx.fillRect(0, 0, W, H);
+    bctx.strokeStyle = 'rgba(245, 158, 11, 0.28)';
+    bctx.lineWidth = 3;
+    bctx.strokeRect(24, 24, W - 48, H - 48);
+    bctx.restore();
+  } else if (presetId === 'cyberGoldHud' || presetId === 'neonSynthWave') {
+    bctx.save();
+    bctx.strokeStyle = presetId === 'cyberGoldHud' ? 'rgba(250, 204, 21, 0.20)' : 'rgba(236, 72, 153, 0.22)';
+    bctx.lineWidth = 2;
+    for (let y = Math.round(H * 0.56); y < H; y += 44) {
+      bctx.beginPath();
+      bctx.moveTo(0, y);
+      bctx.lineTo(W, y);
+      bctx.stroke();
+    }
+    bctx.strokeStyle = 'rgba(34, 211, 238, 0.24)';
+    bctx.lineWidth = 3;
+    bctx.strokeRect(24, 24, W - 48, H - 48);
+    bctx.restore();
+  } else if (presetId === 'desertCrescent' || presetId === 'emeraldMosque') {
+    bctx.save();
+    const cx = W * 0.5;
+    const cy = H * 0.24;
+    bctx.strokeStyle = 'rgba(212, 175, 55, 0.22)';
+    bctx.lineWidth = 2.5;
+    for (let k = 0; k < 2; k++) {
+      bctx.save();
+      bctx.translate(cx, cy);
+      bctx.rotate((k * Math.PI) / 4);
+      const sz = W * 0.22;
+      bctx.strokeRect(-sz / 2, -sz / 2, sz, sz);
+      bctx.restore();
+    }
+    bctx.strokeRect(28, 28, W - 56, H - 56);
+    bctx.restore();
+  } else if (presetId === 'papyrusScroll' || presetId === 'ivoryEditorial' || presetId === 'forestSage') {
+    bctx.save();
+    bctx.strokeStyle = presetId === 'forestSage' ? 'rgba(22, 163, 74, 0.14)' : 'rgba(120, 53, 15, 0.16)';
+    bctx.lineWidth = 3;
+    bctx.strokeRect(28, 28, W - 56, H - 56);
+    bctx.lineWidth = 1.5;
+    bctx.strokeRect(42, 42, W - 84, H - 84);
+    bctx.restore();
+  } else if (presetId === 'quantumPhysics' || presetId === 'lavenderStudio') {
+    bctx.save();
+    bctx.strokeStyle = presetId === 'quantumPhysics' ? 'rgba(6, 182, 212, 0.18)' : 'rgba(167, 139, 250, 0.18)';
+    bctx.lineWidth = 2;
+    for (const ang of [0, Math.PI / 4, -Math.PI / 4]) {
+      bctx.beginPath();
+      bctx.ellipse(W * 0.5, H * 0.34, W * 0.4, H * 0.14, ang, 0, Math.PI * 2);
+      bctx.stroke();
+    }
+    bctx.restore();
+  } else if (presetId === 'volcanicMagma' || presetId === 'candyPop3D') {
+    bctx.save();
+    const glow = bctx.createRadialGradient(W * 0.5, H * 0.85, 20, W * 0.5, H * 0.85, W * 0.6);
+    glow.addColorStop(0, presetId === 'volcanicMagma' ? 'rgba(249, 115, 22, 0.24)' : 'rgba(250, 204, 21, 0.20)');
+    glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    bctx.fillStyle = glow;
+    bctx.fillRect(0, 0, W, H);
+    bctx.restore();
   }
 }
 
@@ -3350,23 +3428,37 @@ function drawAmbientParticles(
     template.presetId === 'auroraBorealis' ||
     template.presetId === 'gamingArena' ||
     template.presetId === 'mysteryVault' ||
+    template.presetId === 'neonSynthWave' ||
+    template.presetId === 'lavenderStudio' ||
     template.borderStyle === 'gradientNeon';
-  const isMatrix = template.presetId === 'matrixTerminal' || template.presetId === 'natureEmerald';
-  const isEmeraldPro = template.presetId === 'quizProSignature';
+  const isMatrix =
+    template.presetId === 'matrixTerminal' ||
+    template.presetId === 'natureEmerald' ||
+    template.presetId === 'forestSage';
+  const isEmeraldPro =
+    template.presetId === 'quizProSignature' || template.presetId === 'emeraldMosque';
   const isSpace = template.presetId === 'cosmicSpace';
-  const isStadium = template.presetId === 'stadiumArena';
+  const isStadium =
+    template.presetId === 'stadiumArena' || template.presetId === 'championsNight';
   const isCyan =
     template.presetId === 'arcticCyan' ||
     template.presetId === 'oceanAbyss' ||
     template.presetId === 'scienceLab' ||
-    template.presetId === 'techBlue';
-  const isRose = template.presetId === 'galacticRose' || template.presetId === 'pastelDream';
+    template.presetId === 'techBlue' ||
+    template.presetId === 'obsidianRoyal' ||
+    template.presetId === 'quantumPhysics';
+  const isRose =
+    template.presetId === 'galacticRose' ||
+    template.presetId === 'pastelDream' ||
+    template.presetId === 'candyPop3D';
   const isSunset =
     template.presetId === 'sunsetCinema' ||
     template.presetId === 'crimsonArena' ||
     template.presetId === 'desertMirage' ||
     template.presetId === 'stealthCarbon' ||
-    template.presetId === 'samuraiInk';
+    template.presetId === 'samuraiInk' ||
+    template.presetId === 'rubyVelvet' ||
+    template.presetId === 'volcanicMagma';
   const isGold =
     template.presetId === 'millionaire' ||
     template.presetId === 'tvShowGold' ||
@@ -3381,6 +3473,11 @@ function drawAmbientParticles(
     template.presetId === 'luxuryMarble' ||
     template.presetId === 'luxuryGold' ||
     template.presetId === 'vintageClassic' ||
+    template.presetId === 'cyberGoldHud' ||
+    template.presetId === 'desertCrescent' ||
+    template.presetId === 'papyrusScroll' ||
+    template.presetId === 'midnightCobalt' ||
+    template.presetId === 'noirCinema16x9' ||
     template.borderStyle === 'gradientGold';
 
   ctx.save();
@@ -4914,7 +5011,10 @@ export function computeStageLayerLayout(
   // Measure Explanation Note
   const expTextTrimmed = (slide.explanationText || '').trim();
   const expSourceTrimmed = (slide.explanationSource || '').trim();
-  const expFontFamily = template.explanationFontFamily || template.fontFamily;
+  const expFontFamily =
+    template.explanationFontFamily && template.explanationFontFamily !== 'inherit'
+      ? template.explanationFontFamily
+      : template.fontFamily;
   const expFontStack = `'${expFontFamily}', 'Cairo', 'Tajawal', sans-serif`;
   const expCardStyle: ExplanationCardStyle = template.explanationStyle || 'card';
   const hasExplanation = Boolean(

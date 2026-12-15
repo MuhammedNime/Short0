@@ -72,7 +72,13 @@ export interface ThumbnailConcept {
 }
 
 export interface EpisodeNarrationConfig {
-  voice: 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+  voice:
+    | 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr'
+    | 'Aoede' | 'Leda' | 'Orus' | 'Callirrhoe' | 'Autonoe'
+    | 'Enceladus' | 'Iapetus' | 'Umbriel' | 'Algieba' | 'Despina'
+    | 'Erinome' | 'Algenib' | 'Rasalgethi' | 'Laomedeia' | 'Achernar'
+    | 'Alnilam' | 'Schedar' | 'Gacrux' | 'Pulcherrima' | 'Achird'
+    | 'Zubenelgenubi' | 'Vindemiatrix' | 'Sadachbia' | 'Sadaltager' | 'Sulafat';
   rate: number;
   scriptSummary: string;
 }
@@ -153,7 +159,13 @@ export interface BrandPreset {
     headingWeight: number;
   };
   narrator: {
-    voice: 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+    voice:
+      | 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr'
+      | 'Aoede' | 'Leda' | 'Orus' | 'Callirrhoe' | 'Autonoe'
+      | 'Enceladus' | 'Iapetus' | 'Umbriel' | 'Algieba' | 'Despina'
+      | 'Erinome' | 'Algenib' | 'Rasalgethi' | 'Laomedeia' | 'Achernar'
+      | 'Alnilam' | 'Schedar' | 'Gacrux' | 'Pulcherrima' | 'Achird'
+      | 'Zubenelgenubi' | 'Vindemiatrix' | 'Sadachbia' | 'Sadaltager' | 'Sulafat';
     tone: string;
   };
   music: {

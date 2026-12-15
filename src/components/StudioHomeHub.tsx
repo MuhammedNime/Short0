@@ -18,10 +18,12 @@ import {
   Moon,
   Plus,
   Search,
+  Smartphone,
   Smile,
   Swords,
   Trash2,
 } from 'lucide-react';
+import { MobileToolsModal } from './MobileToolsModal';
 import {
   ProjectSummary,
   deepCloneProject,
@@ -92,6 +94,7 @@ export const StudioHomeHub: React.FC<StudioHomeHubProps> = ({ onNavigate }) => {
   const [workspaceFilter, setWorkspaceFilter] = useState<ProjectWorkspaceType | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [isMobileToolsOpen, setIsMobileToolsOpen] = useState(false);
 
   const loadHub = useCallback(async () => {
     setLoading(true);
@@ -234,7 +237,7 @@ export const StudioHomeHub: React.FC<StudioHomeHubProps> = ({ onNavigate }) => {
             </div>
             <div className="min-w-0">
               <h1 className="font-display text-base sm:text-lg font-extrabold truncate">
-                استوديو كويز برو — البوابة المفصولة
+                كويز فورج برو — البوابة المفصولة
               </h1>
               <p className="text-[11px] text-[var(--pmuted)] truncate">
                 كل قسم، لعبة، ومشروع معزول في مساحته المستقلة لسرعة ووضوح أعلى
@@ -243,6 +246,18 @@ export const StudioHomeHub: React.FC<StudioHomeHubProps> = ({ onNavigate }) => {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                triggerHaptic('light');
+                setIsMobileToolsOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border border-[var(--pline)] bg-[var(--surface)] hover:border-[#00B050] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+              title="فحص تحديثات APK وسجل الصادرات وتنظيف الكاش"
+            >
+              <Smartphone className="w-3.5 h-3.5 text-[#00B050]" />
+              <span className="hidden sm:inline">أدوات APK والتحديثات</span>
+            </button>
             <button
               type="button"
               onClick={() => onNavigate('/create')}
@@ -581,6 +596,11 @@ export const StudioHomeHub: React.FC<StudioHomeHubProps> = ({ onNavigate }) => {
           </div>
         </section>
       </main>
+
+      <MobileToolsModal
+        isOpen={isMobileToolsOpen}
+        onClose={() => setIsMobileToolsOpen(false)}
+      />
     </div>
   );
 };

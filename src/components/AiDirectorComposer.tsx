@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Brain,
   ChevronDown,
@@ -54,6 +54,7 @@ export interface AiDirectorComposerProps {
     timingPatch?: Partial<TimingSettings>
   ) => void;
   onSavedToBank?: () => void;
+  sharedIntentText?: { id: number; text: string } | null;
 }
 
 const SLIDE_TYPE_ARABIC: Partial<Record<SlideType, string>> = {
@@ -124,10 +125,25 @@ export const AiDirectorComposer: React.FC<AiDirectorComposerProps> = ({
   onVoiceChange,
   onInsertSlides,
   onSavedToBank,
+  sharedIntentText,
 }) => {
   const [brief, setBrief] = useState('');
   const [attachedText, setAttachedText] = useState('');
   const [showAttachmentBox, setShowAttachmentBox] = useState(false);
+
+  const lastSharedIdRef = useRef<number>(0);
+  useEffect(() => {
+    if (!sharedIntentText || !sharedIntentText.text.trim()) return;
+    if (sharedIntentText.id === lastSharedIdRef.current) return;
+    lastSharedIdRef.current = sharedIntentText.id;
+    setAttachedText(sharedIntentText.text.trim().slice(0, 14000));
+    setShowAttachmentBox(true);
+    setBrief((prev) =>
+      prev.trim()
+        ? prev
+        : 'حوّل النص المرفق إلى شرائح مسابقات مشوقة مع تعليق صوتي وتنسيق جاهز للشورتس.'
+    );
+  }, [sharedIntentText]);
 
   const [aspectRatioPref, setAspectRatioPref] = useState<DirectorAspectRatioPref>('auto');
   const [imagePref, setImagePref] = useState<DirectorTogglePref>('auto');

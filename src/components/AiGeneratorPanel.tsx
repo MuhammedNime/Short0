@@ -138,6 +138,7 @@ interface AiGeneratorPanelProps {
     hookTemplatePatch?: Partial<TemplateSettings>,
     timingPatch?: Partial<TimingSettings>
   ) => void;
+  sharedIntentText?: { id: number; text: string } | null;
 }
 
 interface LongformVideoBlueprint {
@@ -642,12 +643,18 @@ export const AiGeneratorPanel: React.FC<AiGeneratorPanelProps> = ({
   onVoiceChange,
   onApplyHookOnly,
   onInsertSlides,
+  sharedIntentText,
 }) => {
   const defaultHookPreset = HOOK_TEMPLATES[0];
   const workspaceMeta = workspaceType
     ? WORKSPACE_TYPES.find((w) => w.id === workspaceType)
     : undefined;
   const [subTab, setSubTab] = useState<AiPanelSubTab>('director');
+  useEffect(() => {
+    if (sharedIntentText && sharedIntentText.text.trim()) {
+      setSubTab('director');
+    }
+  }, [sharedIntentText]);
   const [selectedCategory, setSelectedCategory] = useState<QuizCategory>(() =>
     workspaceType === 'reminder'
       ? 'islamic'
@@ -1848,6 +1855,7 @@ export const AiGeneratorPanel: React.FC<AiGeneratorPanelProps> = ({
           onSavedToBank={() => {
             void refreshBank();
           }}
+          sharedIntentText={sharedIntentText}
         />
       )}
 

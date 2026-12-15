@@ -92,6 +92,18 @@ export const BUILTIN_SFX_OPTIONS: { id: BuiltInSfxId; label: string }[] = [
   { id: 'laserZap', label: 'وميض نيون سريع (Laser Zap ⚡)' },
   { id: 'heartbeat', label: 'نبض قلب متسارع (Heartbeat 💓)' },
   { id: 'wrongBuzzer', label: 'نغمة تنبيه / خطأ لطيف (Soft Buzzer ❌)' },
+  { id: 'fanfareBrass', label: 'بوق احتفالي فخم (Brass Fanfare 🎺)' },
+  { id: 'clockChime', label: 'دقة ساعة درامية (Clock Chime 🕰️)' },
+  { id: 'swipeCard', label: 'سحب بطاقة سريع (Card Swipe 🃏)' },
+  { id: 'popDouble', label: 'فقاعة مزدوجة مرحة (Double Pop 🫧)' },
+  { id: 'cyberBeep', label: 'نغمة سايبر رقمية (Cyber Beep 🤖)' },
+  { id: 'dramaticHit', label: 'ضربة تشويق أوركسترالية (Dramatic Hit 🎬)' },
+  { id: 'crowdCheer', label: 'تصفيق وهتاف جمهور (Crowd Cheer 👏)' },
+  { id: 'gongStrike', label: 'ضربة جرس تحدي (Gong Strike 🥊)' },
+  { id: 'magicWand', label: 'عصا سحرية لامعة (Magic Spark 🪄)' },
+  { id: 'woodBlock', label: 'إيقاع خشبي سريع (Wood Block 🪵)' },
+  { id: 'glitchDrop', label: 'هبوط رقمي مفاجئ (Glitch Drop 👾)' },
+  { id: 'risingTension', label: 'تصاعد توتر مستمر (Rising Tension 📈)' },
 ];
 
 export const BUILTIN_BG_MUSIC_OPTIONS: { id: BuiltInBgMusicId; label: string }[] = [
@@ -102,6 +114,14 @@ export const BUILTIN_BG_MUSIC_OPTIONS: { id: BuiltInBgMusicId; label: string }[]
   { id: 'bgLoFiChill', label: 'لو-فاي هادئ للقصص والمعلومات (Lo-Fi Chill 🎧)' },
   { id: 'bgCinematicAmbient', label: 'أمبيانت سينمائي ملهم (Cinematic Pad 🎬)' },
   { id: 'bgIslamicCalm', label: 'أجواء هادئة وروحانية (Calm Oriental Pad 🕌)' },
+  { id: 'bgEpicTrailer', label: 'موسيقى برومو سينمائي ملحمي (Epic Trailer 🎥)' },
+  { id: 'bgSportsStadium', label: 'إيقاع ملاعب ورياضة حماسي (Stadium Energy ⚽)' },
+  { id: 'bgDarkDetective', label: 'تحقيق وجريمة غامض (Dark Detective 🔎)' },
+  { id: 'bgWarmAcoustic', label: 'أكوستيك دافئ للمعلومات والقصص (Warm Acoustic 🎸)' },
+  { id: 'bgCyberSynth', label: 'سينثويف نيون تقني (Cyber Synthwave 🤖)' },
+  { id: 'bgQuizGoldShow', label: 'استوديو المليون الكلاسيكي (Gold Show 👑)' },
+  { id: 'bgFastTikTok', label: 'إيقاع ترند سريع للشورتس (Viral Fast Beat 🔥)' },
+  { id: 'bgDocumentaryKeys', label: 'بيانو وثائقي ملهم (Documentary Piano 🎹)' },
 ];
 
 export interface RenderedExportAudio {
@@ -959,13 +979,15 @@ class SoundEngine {
 
     const sr = Math.max(22050, Math.min(48000, targetCtx.sampleRate || 48000));
     const loopSec =
-      presetId === 'bgUpbeatArcade'
+      presetId === 'bgUpbeatArcade' || presetId === 'bgFastTikTok'
         ? 7.5
-        : presetId === 'bgMysteryTension'
+        : presetId === 'bgMysteryTension' || presetId === 'bgDarkDetective'
           ? 9.6
-          : presetId === 'bgLoFiChill'
+          : presetId === 'bgLoFiChill' || presetId === 'bgWarmAcoustic'
             ? 10.0
-            : presetId === 'bgCinematicAmbient' || presetId === 'bgIslamicCalm'
+            : presetId === 'bgCinematicAmbient' ||
+                presetId === 'bgIslamicCalm' ||
+                presetId === 'bgDocumentaryKeys'
               ? 12.0
               : 8.0;
 
@@ -1150,6 +1172,136 @@ class SoundEngine {
           barNotes.forEach((f, idx) => {
             playTone(f, barStart + idx * 0.72, 1.35, 0.095, 'triangle', 1500);
           });
+        });
+      } else if (presetId === 'bgEpicTrailer') {
+        // 8.0s epic minor progression: Dm - Bb - F - C with deep brass & taiko pulses
+        const chords = [
+          { bass: 73.42, notes: [146.83, 220.0, 293.66, 349.23] },
+          { bass: 58.27, notes: [116.54, 174.61, 233.08, 293.66] },
+          { bass: 87.31, notes: [174.61, 220.0, 261.63, 349.23] },
+          { bass: 65.41, notes: [130.81, 196.0, 261.63, 329.63] },
+        ];
+        chords.forEach((ch, bar) => {
+          const barStart = bar * 2.0;
+          ch.notes.forEach((f) => playTone(f, barStart, 1.94, 0.068, 'sawtooth', 880));
+          playTone(ch.bass, barStart, 1.9, 0.22, 'sawtooth', 320);
+          for (let b = 0; b < 4; b++) {
+            playSoftKick(barStart + b * 0.5, b === 0 ? 0.28 : 0.2);
+            if (b % 2 === 1) playSoftHat(barStart + b * 0.5 + 0.25, 0.07);
+          }
+        });
+      } else if (presetId === 'bgSportsStadium') {
+        // 8.0s upbeat 120 BPM driving sports chant groove: Em - G - D - A
+        const chords = [
+          { bass: 82.41, lead: [329.63, 392.0, 493.88, 392.0] },
+          { bass: 98.0, lead: [392.0, 493.88, 587.33, 493.88] },
+          { bass: 73.42, lead: [293.66, 369.99, 440.0, 369.99] },
+          { bass: 110.0, lead: [329.63, 440.0, 554.37, 440.0] },
+        ];
+        chords.forEach((ch, bar) => {
+          const barStart = bar * 2.0;
+          for (let s = 0; s < 4; s++) {
+            const t = barStart + s * 0.5;
+            playSoftKick(t, 0.25);
+            playSoftHat(t + 0.25, 0.07);
+            playTone(ch.bass, t, 0.35, 0.2, 'sawtooth', 460);
+            playTone(ch.lead[s], t, 0.4, 0.09, 'triangle', 2000);
+          }
+        });
+      } else if (presetId === 'bgDarkDetective') {
+        // 9.6s moody noir detective bass + marimba pluck
+        const bars = [
+          { bass: 69.3, notes: [277.18, 329.63, 415.3, 329.63] },
+          { bass: 61.74, notes: [246.94, 293.66, 369.99, 293.66] },
+          { bass: 73.42, notes: [293.66, 349.23, 440.0, 349.23] },
+          { bass: 65.41, notes: [261.63, 311.13, 392.0, 311.13] },
+        ];
+        bars.forEach((bData, bar) => {
+          const barStart = bar * 2.4;
+          playTone(bData.bass, barStart, 2.3, 0.2, 'triangle', 320);
+          bData.notes.forEach((f, idx) => {
+            playTone(f, barStart + idx * 0.6, 0.42, 0.09, 'sine', 1600);
+            if (idx % 2 === 0) playSoftHat(barStart + idx * 0.6 + 0.3, 0.045);
+          });
+        });
+      } else if (presetId === 'bgWarmAcoustic') {
+        // 10.0s bright warm acoustic arpeggio: G - D - Em - C
+        const bars = [
+          [196.0, 246.94, 293.66, 392.0, 293.66],
+          [146.83, 220.0, 293.66, 369.99, 293.66],
+          [164.81, 246.94, 329.63, 392.0, 329.63],
+          [130.81, 196.0, 261.63, 329.63, 261.63],
+        ];
+        bars.forEach((notes, bar) => {
+          const barStart = bar * 2.5;
+          notes.forEach((f, idx) => {
+            playTone(f, barStart + idx * 0.5, 0.72, 0.095, 'triangle', 1750);
+          });
+          playSoftKick(barStart, 0.14);
+        });
+      } else if (presetId === 'bgCyberSynth') {
+        // 8.0s neon synthwave bass + arpeggio: F#m - D - A - E
+        const bars = [
+          { bass: 92.5, arp: [369.99, 440.0, 554.37, 739.99] },
+          { bass: 73.42, arp: [293.66, 369.99, 440.0, 587.33] },
+          { bass: 110.0, arp: [329.63, 440.0, 554.37, 659.25] },
+          { bass: 82.41, arp: [329.63, 415.3, 493.88, 659.25] },
+        ];
+        bars.forEach((bData, bar) => {
+          const barStart = bar * 2.0;
+          for (let step = 0; step < 8; step++) {
+            const t = barStart + step * 0.25;
+            playTone(bData.bass, t, 0.22, 0.17, 'sawtooth', 520);
+            playTone(bData.arp[step % 4], t, 0.2, 0.085, 'sawtooth', 2100);
+            if (step % 2 === 0) playSoftKick(t, 0.21);
+            if (step % 2 === 1) playSoftHat(t, 0.055);
+          }
+        });
+      } else if (presetId === 'bgQuizGoldShow') {
+        // 8.0s classic millionaire-style suspenseful studio bed
+        const chords = [
+          { bass: 65.41, notes: [196.0, 261.63, 311.13] },
+          { bass: 61.74, notes: [196.0, 246.94, 293.66] },
+          { bass: 58.27, notes: [174.61, 233.08, 293.66] },
+          { bass: 55.0, notes: [164.81, 220.0, 277.18] },
+        ];
+        chords.forEach((ch, bar) => {
+          const barStart = bar * 2.0;
+          ch.notes.forEach((f) => playTone(f, barStart, 1.96, 0.072, 'sine', 950));
+          for (let b = 0; b < 4; b++) {
+            const t = barStart + b * 0.5;
+            playTone(ch.bass, t, 0.42, 0.2, 'triangle', 320);
+            playTone(784 + b * 60, t, 0.08, 0.04, 'sine', 2400);
+          }
+        });
+      } else if (presetId === 'bgFastTikTok') {
+        // 7.5s snappy 128 BPM viral bassline + plucks
+        const beat = 0.46875;
+        const roots = [110.0, 130.81, 146.83, 123.47];
+        roots.forEach((root, bar) => {
+          const barStart = bar * (beat * 4);
+          for (let s = 0; s < 8; s++) {
+            const t = barStart + s * (beat / 2);
+            if (s % 2 === 0) playSoftKick(t, 0.25);
+            if (s === 2 || s === 6) playSoftHat(t, 0.075);
+            playTone(root * (s % 4 === 2 ? 1.5 : 1), t, beat * 0.38, 0.16, 'triangle', 700);
+            playTone(root * 4, t, beat * 0.22, 0.075, 'sine', 2600);
+          }
+        });
+      } else if (presetId === 'bgDocumentaryKeys') {
+        // 12.0s emotional minimalist documentary piano motif: Am - Em - F - C
+        const bars = [
+          [220.0, 261.63, 329.63, 440.0, 329.63, 261.63],
+          [164.81, 246.94, 329.63, 392.0, 329.63, 246.94],
+          [174.61, 220.0, 261.63, 349.23, 261.63, 220.0],
+          [130.81, 196.0, 261.63, 329.63, 261.63, 196.0],
+        ];
+        bars.forEach((notes, bar) => {
+          const barStart = bar * 3.0;
+          notes.forEach((f, idx) => {
+            playTone(f, barStart + idx * 0.5, 0.9, 0.095, 'sine', 1650);
+          });
+          playTone(notes[0] / 2, barStart, 2.8, 0.14, 'sine', 340);
         });
       }
 
@@ -2258,6 +2410,249 @@ class SoundEngine {
           osc.start(t);
           osc.stop(t + 0.15);
         });
+        break;
+      }
+
+      case 'fanfareBrass': {
+        const notes = [392.0, 523.25, 659.25, 783.99];
+        notes.forEach((freq, idx) => {
+          const t = now + idx * 0.075;
+          const osc = ctx.createOscillator();
+          const lpf = ctx.createBiquadFilter();
+          const g = ctx.createGain();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(freq, t);
+          lpf.type = 'lowpass';
+          lpf.frequency.setValueAtTime(2200, t);
+          g.gain.setValueAtTime(0.001, t);
+          g.gain.linearRampToValueAtTime(volume * 0.22, t + 0.025);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + (idx === 3 ? 0.55 : 0.2));
+          osc.connect(lpf);
+          lpf.connect(g);
+          g.connect(targetDest);
+          osc.start(t);
+          osc.stop(t + 0.58);
+        });
+        break;
+      }
+
+      case 'clockChime': {
+        [659.25, 523.25].forEach((freq, idx) => {
+          const t = now + idx * 0.14;
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, t);
+          g.gain.setValueAtTime(0.001, t);
+          g.gain.linearRampToValueAtTime(volume * 0.34, t + 0.012);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
+          osc.connect(g);
+          g.connect(targetDest);
+          osc.start(t);
+          osc.stop(t + 0.44);
+        });
+        break;
+      }
+
+      case 'swipeCard': {
+        const len = Math.floor(ctx.sampleRate * 0.14);
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const d = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const bpf = ctx.createBiquadFilter();
+        bpf.type = 'bandpass';
+        bpf.frequency.setValueAtTime(900, now);
+        bpf.frequency.exponentialRampToValueAtTime(3200, now + 0.12);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(volume * 0.42, now + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+        src.connect(bpf);
+        bpf.connect(g);
+        g.connect(targetDest);
+        src.start(now);
+        src.stop(now + 0.15);
+        break;
+      }
+
+      case 'popDouble': {
+        [0, 0.085].forEach((off, idx) => {
+          const t = now + off;
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(idx === 0 ? 440 : 620, t);
+          osc.frequency.exponentialRampToValueAtTime(idx === 0 ? 680 : 940, t + 0.06);
+          g.gain.setValueAtTime(0.001, t);
+          g.gain.linearRampToValueAtTime(volume * 0.34, t + 0.008);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.075);
+          osc.connect(g);
+          g.connect(targetDest);
+          osc.start(t);
+          osc.stop(t + 0.08);
+        });
+        break;
+      }
+
+      case 'cyberBeep': {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'square';
+        osc.frequency.setValueAtTime(1180, now);
+        osc.frequency.setValueAtTime(1560, now + 0.055);
+        const lpf = ctx.createBiquadFilter();
+        lpf.type = 'lowpass';
+        lpf.frequency.setValueAtTime(2800, now);
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(volume * 0.18, now + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+        osc.connect(lpf);
+        lpf.connect(g);
+        g.connect(targetDest);
+        osc.start(now);
+        osc.stop(now + 0.15);
+        break;
+      }
+
+      case 'dramaticHit': {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(135, now);
+        osc.frequency.exponentialRampToValueAtTime(42, now + 0.45);
+        const lpf = ctx.createBiquadFilter();
+        lpf.type = 'lowpass';
+        lpf.frequency.setValueAtTime(720, now);
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(volume * 0.5, now + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.48);
+        osc.connect(lpf);
+        lpf.connect(g);
+        g.connect(targetDest);
+        osc.start(now);
+        osc.stop(now + 0.5);
+        break;
+      }
+
+      case 'crowdCheer': {
+        const len = Math.floor(ctx.sampleRate * 0.85);
+        const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+        const d = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          const env = Math.sin((i / len) * Math.PI);
+          d[i] = (Math.random() * 2 - 1) * env;
+        }
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const bpf = ctx.createBiquadFilter();
+        bpf.type = 'bandpass';
+        bpf.frequency.setValueAtTime(1350, now);
+        bpf.Q.setValueAtTime(0.8, now);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(volume * 0.34, now + 0.12);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.84);
+        src.connect(bpf);
+        bpf.connect(g);
+        g.connect(targetDest);
+        src.start(now);
+        src.stop(now + 0.86);
+        break;
+      }
+
+      case 'gongStrike': {
+        [196.0, 293.66, 392.0, 523.25].forEach((freq, idx) => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = idx === 0 ? 'triangle' : 'sine';
+          osc.frequency.setValueAtTime(freq, now);
+          g.gain.setValueAtTime(0.001, now);
+          g.gain.linearRampToValueAtTime(volume * (0.28 / (idx + 1)), now + 0.018);
+          g.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
+          osc.connect(g);
+          g.connect(targetDest);
+          osc.start(now);
+          osc.stop(now + 0.98);
+        });
+        break;
+      }
+
+      case 'magicWand': {
+        [880, 1174.66, 1396.91, 1760, 2093].forEach((freq, idx) => {
+          const t = now + idx * 0.045;
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, t);
+          g.gain.setValueAtTime(0.001, t);
+          g.gain.linearRampToValueAtTime(volume * 0.2, t + 0.01);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+          osc.connect(g);
+          g.connect(targetDest);
+          osc.start(t);
+          osc.stop(t + 0.24);
+        });
+        break;
+      }
+
+      case 'woodBlock': {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(840, now);
+        osc.frequency.exponentialRampToValueAtTime(520, now + 0.045);
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(volume * 0.4, now + 0.004);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.065);
+        osc.connect(g);
+        g.connect(targetDest);
+        osc.start(now);
+        osc.stop(now + 0.075);
+        break;
+      }
+
+      case 'glitchDrop': {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(920, now);
+        osc.frequency.setValueAtTime(460, now + 0.04);
+        osc.frequency.exponentialRampToValueAtTime(110, now + 0.18);
+        const lpf = ctx.createBiquadFilter();
+        lpf.type = 'lowpass';
+        lpf.frequency.setValueAtTime(1900, now);
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(volume * 0.26, now + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.2);
+        osc.connect(lpf);
+        lpf.connect(g);
+        g.connect(targetDest);
+        osc.start(now);
+        osc.stop(now + 0.21);
+        break;
+      }
+
+      case 'risingTension': {
+        const dur = Math.max(0.4, Math.min(2.2, suspenseDurationSec || 0.9));
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(160, now);
+        osc.frequency.exponentialRampToValueAtTime(640, now + dur);
+        const lpf = ctx.createBiquadFilter();
+        lpf.type = 'lowpass';
+        lpf.frequency.setValueAtTime(480, now);
+        lpf.frequency.exponentialRampToValueAtTime(2400, now + dur);
+        g.gain.setValueAtTime(0.001, now);
+        g.gain.linearRampToValueAtTime(volume * 0.32, now + dur * 0.85);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        osc.connect(lpf);
+        lpf.connect(g);
+        g.connect(targetDest);
+        osc.start(now);
+        osc.stop(now + dur + 0.02);
         break;
       }
     }

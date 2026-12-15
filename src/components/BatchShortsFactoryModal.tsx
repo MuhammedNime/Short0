@@ -47,7 +47,12 @@ import {
   loadCustomPresets,
   loadCustomPresetsAsync,
 } from '../storage/customPresets';
-import { recordYouTubePublishToCalendarAsync } from '../storage/calendarStore';
+import {
+  AutoScheduleCadence,
+  autoScheduleProjectsAsync,
+  formatLocalDateKey,
+  recordYouTubePublishToCalendarAsync,
+} from '../storage/calendarStore';
 import { saveProjectsToLibraryBatch } from '../storage/projectStore';
 import {
   BankQuestionItem,
@@ -112,6 +117,12 @@ interface FactoryDraftEpisode {
 }
 
 const ROTATE_THEMES: PresetId[] = [
+  'obsidianRoyal',
+  'rubyVelvet',
+  'cyberGoldHud',
+  'midnightCobalt',
+  'championsNight',
+  'noirCinema16x9',
   'darkCinematic',
   'luxuryGold',
   'quizProSignature',
@@ -234,6 +245,9 @@ export const BatchShortsFactoryModal: React.FC<BatchShortsFactoryModalProps> = (
     defaultScheduleDateTimeLocal()
   );
   const [scheduleIntervalHours, setScheduleIntervalHours] = useState(24);
+  const [autoPilotWeeklyQueue, setAutoPilotWeeklyQueue] = useState(true);
+  const [autoPilotPeakTime, setAutoPilotPeakTime] = useState<'18:00' | '20:00' | '21:30'>('20:00');
+  const [autoPilotCadence, setAutoPilotCadence] = useState<AutoScheduleCadence>('daily');
 
   const [isRunning, setIsRunning] = useState(false);
   const [statusLabel, setStatusLabel] = useState('');
@@ -713,11 +727,33 @@ export const BatchShortsFactoryModal: React.FC<BatchShortsFactoryModalProps> = (
       const projects = toQuizProjects(enriched);
       await saveProjectsToLibraryBatch(projects);
       await markPoolItemsUsedIfAny(enriched);
+      let scheduledAdded = 0;
+      if (autoPilotWeeklyQueue && projects.length > 0) {
+        const tomorrow = new Date(Date.now() + 86_400_000);
+        const schedRes = await autoScheduleProjectsAsync(
+          projects.map((p) => ({
+            id: p.id,
+            name: p.name,
+            workspaceType: p.workspaceType ?? 'quiz4',
+            slideCount: p.slides.length,
+            aspectRatio: p.template.aspectRatio,
+            updatedAt: p.updatedAt,
+          })),
+          {
+            startDate: formatLocalDateKey(tomorrow),
+            time: autoPilotPeakTime,
+            cadence: autoPilotCadence,
+            platform: 'all',
+            onlyUnscheduled: true,
+          }
+        );
+        scheduledAdded = schedRes.addedCount;
+      }
       const totalQ = enriched.reduce((acc, e) => acc + e.slides.length, 0);
       onCreated(
         `تم إنتاج وحفظ ${projects.length} حلقات (${totalQ} سؤالاً) بنجاح!${
-          ttsWarning ? ` (${ttsWarning})` : ''
-        }`
+          scheduledAdded > 0 ? ` وجدولة ${scheduledAdded} مواعيد بتقويم النشر (${autoPilotPeakTime})` : ''
+        }${ttsWarning ? ` (${ttsWarning})` : ''}`
       );
       onClose();
     } catch (err) {
@@ -778,10 +814,33 @@ export const BatchShortsFactoryModal: React.FC<BatchShortsFactoryModalProps> = (
         exportedCount += 1;
       }
 
+      let scheduledAdded = 0;
+      if (autoPilotWeeklyQueue && projects.length > 0) {
+        const tomorrow = new Date(Date.now() + 86_400_000);
+        const schedRes = await autoScheduleProjectsAsync(
+          projects.map((p) => ({
+            id: p.id,
+            name: p.name,
+            workspaceType: p.workspaceType ?? 'quiz4',
+            slideCount: p.slides.length,
+            aspectRatio: p.template.aspectRatio,
+            updatedAt: p.updatedAt,
+          })),
+          {
+            startDate: formatLocalDateKey(tomorrow),
+            time: autoPilotPeakTime,
+            cadence: autoPilotCadence,
+            platform: 'all',
+            onlyUnscheduled: true,
+          }
+        );
+        scheduledAdded = schedRes.addedCount;
+      }
+
       onCreated(
         `تم حفظ ${projects.length} حلقات وتصدير ${exportedCount} ملفات فيديو متتالية بنجاح!${
-          ttsWarning ? ` (${ttsWarning})` : ''
-        }`
+          scheduledAdded > 0 ? ` وجدولة ${scheduledAdded} مواعيد بتقويم النشر (${autoPilotPeakTime})` : ''
+        }${ttsWarning ? ` (${ttsWarning})` : ''}`
       );
       onClose();
     } catch (err) {
@@ -1909,6 +1968,55 @@ export const BatchShortsFactoryModal: React.FC<BatchShortsFactoryModalProps> = (
                     <option value="questionOnly">السؤال فقط</option>
                     <option value="full">السؤال + الخيارات + الإجابة</option>
                   </select>
+                </div>
+              )}
+            </div>
+
+            {/* Auto-Pilot Weekly Publishing Queue */}
+            <div className="p-3 rounded-xl bg-[var(--surface)] border border-[var(--pline)] flex flex-col gap-2">
+              <label className="flex items-center justify-between gap-2 cursor-pointer">
+                <span className="flex items-center gap-1.5 text-xs font-bold">
+                  <CalendarClock className="w-4 h-4 text-[var(--gold)]" />
+                  <span>جدولة أسبوعية تلقائية في تقويم النشر (Auto-Pilot)</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={autoPilotWeeklyQueue}
+                  disabled={isRunning}
+                  onChange={(e) => setAutoPilotWeeklyQueue(e.target.checked)}
+                  className="w-4 h-4 accent-[#00B050] rounded cursor-pointer"
+                />
+              </label>
+              {autoPilotWeeklyQueue && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                  <label className="flex items-center gap-2">
+                    <span className="text-[var(--pmuted)] shrink-0">وقت الذروة:</span>
+                    <select
+                      value={autoPilotPeakTime}
+                      disabled={isRunning}
+                      onChange={(e) =>
+                        setAutoPilotPeakTime(e.target.value as '18:00' | '20:00' | '21:30')
+                      }
+                      className="flex-1 px-2 py-1 rounded-lg bg-[var(--panel)] border border-[var(--pline)] text-[11px]"
+                    >
+                      <option value="18:00">6:00 مساءً</option>
+                      <option value="20:00">8:00 مساءً (ذروة)</option>
+                      <option value="21:30">9:30 مساءً</option>
+                    </select>
+                  </label>
+                  <label className="flex items-center gap-2">
+                    <span className="text-[var(--pmuted)] shrink-0">التكرار:</span>
+                    <select
+                      value={autoPilotCadence}
+                      disabled={isRunning}
+                      onChange={(e) => setAutoPilotCadence(e.target.value as AutoScheduleCadence)}
+                      className="flex-1 px-2 py-1 rounded-lg bg-[var(--panel)] border border-[var(--pline)] text-[11px]"
+                    >
+                      <option value="daily">حلقة كل يوم</option>
+                      <option value="every2days">حلقة كل يومين</option>
+                      <option value="weekly">حلقة أسبوعياً</option>
+                    </select>
+                  </label>
                 </div>
               )}
             </div>

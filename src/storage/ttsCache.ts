@@ -75,6 +75,47 @@ export async function saveCachedTtsAudio(
   }
 }
 
+export interface TtsCacheStats {
+  entryCount: number;
+  estimatedBytes: number;
+}
+
+export async function getTtsCacheStatsAsync(): Promise<TtsCacheStats> {
+  try {
+    const index = (await idbGet<string[]>(TTS_INDEX_KEY)) ?? [];
+    let estimatedBytes = 0;
+    const sampleKeys = index.slice(0, 60);
+    for (const key of sampleKeys) {
+      const entry = await idbGet<CachedTtsAudio>(`${TTS_ENTRY_PREFIX}${key}`);
+      if (entry?.dataUrl) {
+        estimatedBytes += entry.dataUrl.length;
+      }
+    }
+    if (index.length > sampleKeys.length && sampleKeys.length > 0) {
+      estimatedBytes = Math.round((estimatedBytes / sampleKeys.length) * index.length);
+    }
+    return {
+      entryCount: index.length,
+      estimatedBytes,
+    };
+  } catch {
+    return { entryCount: 0, estimatedBytes: 0 };
+  }
+}
+
+export async function clearTtsAudioCacheAsync(): Promise<number> {
+  try {
+    const index = (await idbGet<string[]>(TTS_INDEX_KEY)) ?? [];
+    for (const key of index) {
+      await idbDelete(`${TTS_ENTRY_PREFIX}${key}`);
+    }
+    await idbSet(TTS_INDEX_KEY, []);
+    return index.length;
+  } catch {
+    return 0;
+  }
+}
+
 export function isBrowserSpeechAvailable(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined';
 }

@@ -86,6 +86,8 @@ import {
   resolveSelectedSlides,
 } from '../utils/exportSelection';
 import { recordYouTubePublishToCalendarAsync } from '../storage/calendarStore';
+import { recordExportHistoryEntry } from '../storage/exportsHistory';
+import { BackgroundProtectionControl } from './BackgroundProtectionControl';
 import { GoogleSignInButton } from './YouTubePublishPanel';
 
 export interface SharedYouTubeProps {
@@ -418,7 +420,16 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
           if (!controller.signal.aborted) {
             setIsSaving(false);
             if (saveRes.ok) {
-              const loc = saveRes.savedLocation || 'Movies/QuizProReels';
+              const loc = saveRes.savedLocation || 'Movies/QuizForgePro';
+              recordExportHistoryEntry({
+                fileName: saveRes.fileName || generatedName,
+                mimeType: res.mimeType,
+                sizeBytes: res.blob.size,
+                durationSec: res.durationSec,
+                aspectRatio: activeProject.template.aspectRatio,
+                projectName: activeProject.name,
+                savedLocation: loc,
+              });
               setSaveNotice(
                 `تم حفظ الفيديو تلقائياً في الاستوديو/الجهاز (${loc}): ${saveRes.fileName || generatedName}`
               );
@@ -511,6 +522,15 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
         if (!batchSave.ok) {
           throw new Error(batchSave.error || `تعذر حفظ الفيديو رقم ${i + 1} على الجهاز`);
         }
+        recordExportHistoryEntry({
+          fileName: batchSave.fileName || fileName,
+          mimeType: res.mimeType,
+          sizeBytes: res.blob.size,
+          durationSec: res.durationSec,
+          aspectRatio: activeProject.template.aspectRatio,
+          projectName: `${activeProject.name} (#${i + 1})`,
+          savedLocation: batchSave.savedLocation || 'Movies/QuizForgePro',
+        });
         lastRes = res;
         lastFile = fileName;
         setBatchDoneCount(i + 1);
@@ -778,7 +798,16 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
     setIsSaving(false);
     if (res.ok) {
       triggerHaptic('success');
-      const loc = res.savedLocation || 'Movies/QuizProReels';
+      const loc = res.savedLocation || 'Movies/QuizForgePro';
+      recordExportHistoryEntry({
+        fileName: res.fileName || fileName,
+        mimeType: result.mimeType,
+        sizeBytes: result.blob.size,
+        durationSec: result.durationSec,
+        aspectRatio: project.template.aspectRatio,
+        projectName: project.name,
+        savedLocation: res.savedNatively ? loc : 'تنزيل المتصفح',
+      });
       setSaveNotice(
         res.savedNatively
           ? `تم حفظ الفيديو في (${loc}): ${res.fileName || fileName}`
@@ -800,6 +829,15 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
     setIsSaving(false);
     if (res.ok) {
       triggerHaptic('success');
+      recordExportHistoryEntry({
+        fileName: res.fileName || sName,
+        mimeType: secondResult.mimeType,
+        sizeBytes: secondResult.blob.size,
+        durationSec: secondResult.durationSec,
+        aspectRatio: '16:9',
+        projectName: project.name,
+        savedLocation: res.savedLocation || 'Movies/QuizForgePro',
+      });
       setSaveNotice('تم بدء تنزيل النسخة الأفقية (16:9) بنجاح.');
     } else if (res.error) {
       triggerHaptic('error');
@@ -817,6 +855,15 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
     setIsSaving(false);
     if (res.ok) {
       triggerHaptic('success');
+      recordExportHistoryEntry({
+        fileName: res.fileName || tName,
+        mimeType: thirdResult.mimeType,
+        sizeBytes: thirdResult.blob.size,
+        durationSec: thirdResult.durationSec,
+        aspectRatio: '1:1',
+        projectName: project.name,
+        savedLocation: res.savedLocation || 'Movies/QuizForgePro',
+      });
       setSaveNotice('تم بدء تنزيل النسخة المربعة (1:1) بنجاح.');
     } else if (res.error) {
       triggerHaptic('error');
@@ -968,6 +1015,14 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
         triggerHaptic('success');
         if (saveRes.ok) {
           const loc = saveRes.savedLocation || 'Documents / Downloads';
+          recordExportHistoryEntry({
+            fileName: saveRes.fileName || generatedName,
+            mimeType: res.mimeType,
+            sizeBytes: res.blob.size,
+            aspectRatio: activeProject.template.aspectRatio,
+            projectName: `${activeProject.name} (PowerPoint)`,
+            savedLocation: loc,
+          });
           setSaveNotice(
             saveRes.savedNatively
               ? `تم حفظ عرض PowerPoint مع الأصوات (${res.slideCount} شريحة · ${res.audioSlideCount} بصوت) في (${loc}): ${saveRes.fileName || generatedName}`
@@ -1280,20 +1335,23 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 sm:p-4">
       <div className="w-full max-w-xl rounded-2xl bg-[var(--panel)] border border-[var(--pline)] shadow-2xl overflow-hidden text-[var(--ptxt)] max-h-[94dvh] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-[var(--pline)] shrink-0">
-          <div className="flex items-center gap-2.5">
-            <Film className="w-5 h-5 text-[#00B050]" />
-            <h3 className="text-base font-bold">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 border-b border-[var(--pline)] shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Film className="w-5 h-5 text-[#00B050] shrink-0" />
+            <h3 className="text-base font-bold truncate">
               تصدير ونشر الفيديو ({dims.width}×{dims.height})
             </h3>
           </div>
-          <button
-            type="button"
-            onClick={handleCancelAndClose}
-            className="p-1.5 rounded-lg text-[var(--pmuted)] hover:text-[var(--ptxt)] hover:bg-[var(--surface)] transition-colors cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <BackgroundProtectionControl compact />
+            <button
+              type="button"
+              onClick={handleCancelAndClose}
+              className="p-1.5 rounded-lg text-[var(--pmuted)] hover:text-[var(--ptxt)] hover:bg-[var(--surface)] transition-colors cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Body */}

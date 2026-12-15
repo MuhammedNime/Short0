@@ -44,7 +44,7 @@ export const AppLockScreen: React.FC<LockScreenProps> = ({ onUnlock }) => {
             <Lock className="w-5 h-5" />
           </div>
           <div>
-            <h1 className="text-base font-extrabold">استوديو كويز برو</h1>
+            <h1 className="text-base font-extrabold">كويز فورج برو</h1>
             <p className="text-xs text-[var(--pmuted)]">التطبيق محمي بكلمة المرور الشخصية</p>
           </div>
         </div>

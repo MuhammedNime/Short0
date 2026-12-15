@@ -473,7 +473,23 @@ export type PresetId =
   | 'lateNightBroadcast'
   | 'atlasGeography'
   | 'futureObservatory'
-  | 'marathonGrandArena';
+  | 'marathonGrandArena'
+  | 'obsidianRoyal'
+  | 'rubyVelvet'
+  | 'cyberGoldHud'
+  | 'desertCrescent'
+  | 'papyrusScroll'
+  | 'midnightCobalt'
+  | 'emeraldMosque'
+  | 'volcanicMagma'
+  | 'neonSynthWave'
+  | 'forestSage'
+  | 'ivoryEditorial'
+  | 'championsNight'
+  | 'lavenderStudio'
+  | 'candyPop3D'
+  | 'quantumPhysics'
+  | 'noirCinema16x9';
 
 export type AudioSlotId =
   | 'questionEnter'
@@ -513,7 +529,19 @@ export type BuiltInSfxId =
   | 'victoryChord'
   | 'magicChime'
   | 'laserZap'
-  | 'heartbeat';
+  | 'heartbeat'
+  | 'fanfareBrass'
+  | 'clockChime'
+  | 'swipeCard'
+  | 'popDouble'
+  | 'cyberBeep'
+  | 'dramaticHit'
+  | 'crowdCheer'
+  | 'gongStrike'
+  | 'magicWand'
+  | 'woodBlock'
+  | 'glitchDrop'
+  | 'risingTension';
 
 export type BuiltInBgMusicId =
   | 'none'
@@ -522,7 +550,15 @@ export type BuiltInBgMusicId =
   | 'bgMysteryTension'
   | 'bgLoFiChill'
   | 'bgCinematicAmbient'
-  | 'bgIslamicCalm';
+  | 'bgIslamicCalm'
+  | 'bgEpicTrailer'
+  | 'bgSportsStadium'
+  | 'bgDarkDetective'
+  | 'bgWarmAcoustic'
+  | 'bgCyberSynth'
+  | 'bgQuizGoldShow'
+  | 'bgFastTikTok'
+  | 'bgDocumentaryKeys';
 
 export type AmbientSoundId =
   | 'none'
@@ -789,6 +825,60 @@ export type StudioLayerId =
   | 'captions'
   | 'overlays';
 
+export type StudioFontFamily =
+  | 'Cairo'
+  | 'Tajawal'
+  | 'Amiri'
+  | 'Almarai'
+  | 'IBM Plex Sans Arabic'
+  | 'Rubik'
+  | 'Readex Pro'
+  | 'Noto Kufi Arabic'
+  | 'Changa'
+  | 'El Messiri'
+  | 'Lalezar'
+  | 'Marhey'
+  | 'Reem Kufi'
+  | 'Aref Ruqaa'
+  | 'Mada';
+
+export interface StudioFontOption {
+  id: StudioFontFamily;
+  label: string;
+  tag: string;
+  serif?: boolean;
+}
+
+export const STUDIO_FONT_OPTIONS: StudioFontOption[] = [
+  { id: 'Cairo', label: 'القاهرة (Cairo)', tag: 'عصري ومتوازن' },
+  { id: 'Tajawal', label: 'تجوال (Tajawal)', tag: 'أنيق ومقروء' },
+  { id: 'Amiri', label: 'أميري (Amiri)', tag: 'تراثي وكلاسيكي', serif: true },
+  { id: 'Almarai', label: 'المراعي (Almarai)', tag: 'هندسي واضح' },
+  { id: 'IBM Plex Sans Arabic', label: 'آي بي إم بلكس (IBM Plex)', tag: 'تقني ووثائقي' },
+  { id: 'Rubik', label: 'روبيك (Rubik)', tag: 'عريض وحماسي' },
+  { id: 'Readex Pro', label: 'ريديكس برو (Readex)', tag: 'تحريري مريح' },
+  { id: 'Noto Kufi Arabic', label: 'نوتو كوفي (Noto Kufi)', tag: 'كوفي متقن' },
+  { id: 'Changa', label: 'شانغا (Changa)', tag: 'رياضي وجريء' },
+  { id: 'El Messiri', label: 'المسيري (El Messiri)', tag: 'أدبي وفخم', serif: true },
+  { id: 'Lalezar', label: 'لاليزار (Lalezar)', tag: 'عناوين شورتس ضخمة' },
+  { id: 'Marhey', label: 'مرحي (Marhey)', tag: 'شبابي ومرِح' },
+  { id: 'Reem Kufi', label: 'ريم كوفي (Reem Kufi)', tag: 'كوفي فني عصري' },
+  { id: 'Aref Ruqaa', label: 'عارف رقعة (Aref Ruqaa)', tag: 'خط رقعة يدوي', serif: true },
+  { id: 'Mada', label: 'مدى (Mada)', tag: 'بسيط ومختصر' },
+];
+
+const STUDIO_FONT_SET = new Set<string>(STUDIO_FONT_OPTIONS.map((f) => f.id));
+
+export function isValidStudioFontFamily(val: unknown): val is StudioFontFamily {
+  return typeof val === 'string' && STUDIO_FONT_SET.has(val);
+}
+
+export function getFontFamilyCss(font?: string): string {
+  const clean = isValidStudioFontFamily(font) ? font : 'Cairo';
+  const meta = STUDIO_FONT_OPTIONS.find((f) => f.id === clean);
+  return `'${clean}', 'Cairo', ${meta?.serif ? 'serif' : 'sans-serif'}`;
+}
+
 export interface TemplateSettings {
   aspectRatio: VideoAspectRatio;
 
@@ -801,7 +891,7 @@ export interface TemplateSettings {
   solidBgColor: string;
   bgDimOpacity: number; // 0 to 0.75
 
-  fontFamily: 'Cairo' | 'Tajawal' | 'Amiri';
+  fontFamily: StudioFontFamily;
 
   freeLayoutMode?: boolean;
   themeApplyMode?: ThemeApplyMode;
@@ -889,7 +979,7 @@ export interface TemplateSettings {
   explanationWidth?: number; // percentage 30..98 (undefined = follow options/stage width)
   explanationOffsetY?: number;
   explanationDuration?: number; // 0 = full reveal hold, 1..10s = custom display seconds
-  explanationFontFamily?: 'inherit' | 'Cairo' | 'Tajawal' | 'Amiri';
+  explanationFontFamily?: 'inherit' | StudioFontFamily;
   explanationFontSize?: number; // 22..42 px
   explanationStyle?: ExplanationCardStyle;
   showSafeGuides: boolean;
@@ -952,7 +1042,13 @@ export interface TemplateSettings {
   endCtaStyle?: EndCtaStyle;
   endCommentPollText?: string;
   dualVoiceEnabled?: boolean;
-  secondaryAiVoice?: 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+  secondaryAiVoice?:
+    | 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr'
+    | 'Aoede' | 'Leda' | 'Orus' | 'Callirrhoe' | 'Autonoe'
+    | 'Enceladus' | 'Iapetus' | 'Umbriel' | 'Algieba' | 'Despina'
+    | 'Erinome' | 'Algenib' | 'Rasalgethi' | 'Laomedeia' | 'Achernar'
+    | 'Alnilam' | 'Schedar' | 'Gacrux' | 'Pulcherrima' | 'Achird'
+    | 'Zubenelgenubi' | 'Vindemiatrix' | 'Sadachbia' | 'Sadaltager' | 'Sulafat';
   showPrizeLadder?: boolean;
   prizeLadderStyle?: PrizeLadderStyle;
   prizeLadderTitle?: string;
@@ -1395,7 +1491,13 @@ export interface StoryCharacterProfile {
   name: string;
   roleTitle: string;
   avatarUrl: string;
-  voiceName: 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+  voiceName:
+    | 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr'
+    | 'Aoede' | 'Leda' | 'Orus' | 'Callirrhoe' | 'Autonoe'
+    | 'Enceladus' | 'Iapetus' | 'Umbriel' | 'Algieba' | 'Despina'
+    | 'Erinome' | 'Algenib' | 'Rasalgethi' | 'Laomedeia' | 'Achernar'
+    | 'Alnilam' | 'Schedar' | 'Gacrux' | 'Pulcherrima' | 'Achird'
+    | 'Zubenelgenubi' | 'Vindemiatrix' | 'Sadachbia' | 'Sadaltager' | 'Sulafat';
   accentColor: string;
 }
 
@@ -1446,7 +1548,13 @@ export interface QuizProject {
   primaryGameType?: SlideType;
   studioMode?: StudioMode;
   schemaVersion?: number;
-  preferredAiVoice?: 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+  preferredAiVoice?:
+    | 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr'
+    | 'Aoede' | 'Leda' | 'Orus' | 'Callirrhoe' | 'Autonoe'
+    | 'Enceladus' | 'Iapetus' | 'Umbriel' | 'Algieba' | 'Despina'
+    | 'Erinome' | 'Algenib' | 'Rasalgethi' | 'Laomedeia' | 'Achernar'
+    | 'Alnilam' | 'Schedar' | 'Gacrux' | 'Pulcherrima' | 'Achird'
+    | 'Zubenelgenubi' | 'Vindemiatrix' | 'Sadachbia' | 'Sadaltager' | 'Sulafat';
   slides: QuestionSlide[];
   storyTitle?: string;
   storyCharacters?: StoryCharacterProfile[];
@@ -1888,6 +1996,134 @@ export const PRESET_BACKDROPS: PresetBackdropInfo[] = [
     wideSrc: withBasePath('src/assets/images/bg_wide_grand_arena_1796232778585.jpg'),
     swatchColor: '#1d4ed8',
   },
+  {
+    id: 'obsidianRoyal',
+    label: 'الزمرد الياقوتي الملكي 💠',
+    gradientInner: '#132a63',
+    gradientOuter: '#060c20',
+    gradientStop: 0.74,
+    swatchColor: '#0b1530',
+  },
+  {
+    id: 'rubyVelvet',
+    label: 'المخمل الياقوتي الذهبي 🍷',
+    gradientInner: '#6b0f26',
+    gradientOuter: '#140308',
+    gradientStop: 0.75,
+    swatchColor: '#881337',
+  },
+  {
+    id: 'cyberGoldHud',
+    label: 'السايبر الذهبي HUD ⚙️',
+    gradientInner: '#1e293b',
+    gradientOuter: '#060911',
+    gradientStop: 0.76,
+    swatchColor: '#eab308',
+  },
+  {
+    id: 'desertCrescent',
+    label: 'الهلال الصحراوي الفاخر 🌙',
+    gradientInner: '#1b3a36',
+    gradientOuter: '#071210',
+    gradientStop: 0.76,
+    swatchColor: '#e0a96d',
+  },
+  {
+    id: 'papyrusScroll',
+    label: 'بردية الحكمة القديمة 📜',
+    gradientInner: '#faf0dc',
+    gradientOuter: '#d4be94',
+    gradientStop: 0.86,
+    swatchColor: '#e8d7b4',
+  },
+  {
+    id: 'midnightCobalt',
+    label: 'استوديو الكوبالت التلفزيوني 📺',
+    gradientInner: '#1d4ed8',
+    gradientOuter: '#050b24',
+    gradientStop: 0.72,
+    swatchColor: '#1e40af',
+  },
+  {
+    id: 'emeraldMosque',
+    label: 'الزخرفة الزمردية الملكية 🕌',
+    gradientInner: '#0d543e',
+    gradientOuter: '#031710',
+    gradientStop: 0.75,
+    swatchColor: '#047857',
+  },
+  {
+    id: 'volcanicMagma',
+    label: 'الحمم البركانية الحماسية 🌋',
+    gradientInner: '#9a3412',
+    gradientOuter: '#140502',
+    gradientStop: 0.74,
+    swatchColor: '#ea580c',
+  },
+  {
+    id: 'neonSynthWave',
+    label: 'ريترو سينثويف 80s 📼',
+    gradientInner: '#701a75',
+    gradientOuter: '#090319',
+    gradientStop: 0.74,
+    swatchColor: '#d946ef',
+  },
+  {
+    id: 'forestSage',
+    label: 'المريمية الهادئة Minimal 🍃',
+    gradientInner: '#eef6f0',
+    gradientOuter: '#c7dfd0',
+    gradientStop: 0.86,
+    swatchColor: '#d8eadf',
+  },
+  {
+    id: 'ivoryEditorial',
+    label: 'التحريري العاجي الصافي 📰',
+    gradientInner: '#faf8f4',
+    gradientOuter: '#e3ddd2',
+    gradientStop: 0.88,
+    swatchColor: '#f1ede4',
+  },
+  {
+    id: 'championsNight',
+    label: 'ليالي الأبطال الأوروبية ⚽',
+    gradientInner: '#17388a',
+    gradientOuter: '#040a1f',
+    gradientStop: 0.73,
+    swatchColor: '#0ea5e9',
+  },
+  {
+    id: 'lavenderStudio',
+    label: 'اللافندر العصري الناعم 💜',
+    gradientInner: '#3b337e',
+    gradientOuter: '#0d0a24',
+    gradientStop: 0.76,
+    swatchColor: '#818cf8',
+  },
+  {
+    id: 'candyPop3D',
+    label: 'الحلوى المبهجة 3D 🍭',
+    gradientInner: '#be185d',
+    gradientOuter: '#2d0b42',
+    gradientStop: 0.76,
+    swatchColor: '#f43f5e',
+  },
+  {
+    id: 'quantumPhysics',
+    label: 'مختبر الفيزياء الكمية ⚛️',
+    gradientInner: '#0e496b',
+    gradientOuter: '#020b14',
+    gradientStop: 0.76,
+    swatchColor: '#06b6d4',
+  },
+  {
+    id: 'noirCinema16x9',
+    label: 'نوار التحقيقات العريض 16:9 🕵️',
+    gradientInner: '#29231f',
+    gradientOuter: '#070605',
+    gradientStop: 0.75,
+    swatchColor: '#f59e0b',
+  },
 ];
 
 export const DEFAULT_PRIZE_LADDER: string[] = [
@@ -1993,6 +2229,22 @@ export const STUDIO_THEME_ORDER: PresetId[] = [
   'pastelDream',
   'samuraiInk',
   'playfulKids',
+  'obsidianRoyal',
+  'rubyVelvet',
+  'cyberGoldHud',
+  'desertCrescent',
+  'papyrusScroll',
+  'midnightCobalt',
+  'emeraldMosque',
+  'volcanicMagma',
+  'neonSynthWave',
+  'forestSage',
+  'ivoryEditorial',
+  'championsNight',
+  'lavenderStudio',
+  'candyPop3D',
+  'quantumPhysics',
+  'noirCinema16x9',
   'channelSand',
   'channelNavy',
   'channelEmerald',
@@ -2481,6 +2733,150 @@ const THEME_LAYER_DEFAULTS: Partial<Record<PresetId, Partial<TemplateSettings>>>
     explanationTextColor: '#fef9c3',
     slideTransition: 'whipPanBlur',
     videoProgressBarColor: '#facc15',
+  },
+  obsidianRoyal: {
+    timerStyle: 'neonRing',
+    badgeBgColor: '#38bdf8',
+    badgeTextColor: '#061028',
+    explanationBgColor: '#081430',
+    explanationTextColor: '#e0f2fe',
+    slideTransition: 'zoomFade',
+    videoProgressBarColor: '#38bdf8',
+  },
+  rubyVelvet: {
+    timerStyle: 'hexBadge',
+    badgeBgColor: '#f59e0b',
+    badgeTextColor: '#2a0610',
+    explanationBgColor: '#2d0611',
+    explanationTextColor: '#fef3c7',
+    slideTransition: 'wipeGold',
+    videoProgressBarColor: '#fb7185',
+  },
+  cyberGoldHud: {
+    timerStyle: 'neonRing',
+    badgeBgColor: '#facc15',
+    badgeTextColor: '#090d16',
+    explanationBgColor: '#0b1220',
+    explanationTextColor: '#fef08a',
+    slideTransition: 'glitchFlash',
+    videoProgressBarColor: '#facc15',
+  },
+  desertCrescent: {
+    timerStyle: 'hexBadge',
+    badgeBgColor: '#e0a96d',
+    badgeTextColor: '#0a1917',
+    explanationBgColor: '#0e2420',
+    explanationTextColor: '#fef3c7',
+    slideTransition: 'wipeGold',
+    videoProgressBarColor: '#e0a96d',
+  },
+  papyrusScroll: {
+    timerStyle: 'channelBox',
+    badgeBgColor: '#92400e',
+    badgeTextColor: '#fef3c7',
+    explanationBgColor: '#fffbeb',
+    explanationTextColor: '#451a03',
+    slideTransition: 'fade',
+    videoProgressBarColor: '#b45309',
+  },
+  midnightCobalt: {
+    timerStyle: 'pillCountdown',
+    badgeBgColor: '#facc15',
+    badgeTextColor: '#081438',
+    explanationBgColor: '#071436',
+    explanationTextColor: '#f8fafc',
+    slideTransition: 'shutterSplit',
+    videoProgressBarColor: '#60a5fa',
+  },
+  emeraldMosque: {
+    timerStyle: 'hexBadge',
+    badgeBgColor: '#d4af37',
+    badgeTextColor: '#042117',
+    explanationBgColor: '#05261b',
+    explanationTextColor: '#fef3c7',
+    slideTransition: 'wipeGold',
+    videoProgressBarColor: '#d4af37',
+  },
+  volcanicMagma: {
+    timerStyle: 'neonRing',
+    badgeBgColor: '#f97316',
+    badgeTextColor: '#1a0602',
+    explanationBgColor: '#230a04',
+    explanationTextColor: '#ffedd5',
+    slideTransition: 'zoomPunch',
+    videoProgressBarColor: '#f97316',
+  },
+  neonSynthWave: {
+    timerStyle: 'neonRing',
+    badgeBgColor: '#ec4899',
+    badgeTextColor: '#FFFFFF',
+    explanationBgColor: '#1a062e',
+    explanationTextColor: '#fae8ff',
+    slideTransition: 'glitchFlash',
+    videoProgressBarColor: '#22d3ee',
+  },
+  forestSage: {
+    timerStyle: 'pillCountdown',
+    badgeBgColor: '#15803d',
+    badgeTextColor: '#FFFFFF',
+    explanationBgColor: '#ffffff',
+    explanationTextColor: '#14532d',
+    slideTransition: 'fade',
+    videoProgressBarColor: '#16a34a',
+  },
+  ivoryEditorial: {
+    timerStyle: 'channelBox',
+    badgeBgColor: '#1e293b',
+    badgeTextColor: '#faf8f4',
+    explanationBgColor: '#ffffff',
+    explanationTextColor: '#0f172a',
+    slideTransition: 'fade',
+    videoProgressBarColor: '#0f172a',
+  },
+  championsNight: {
+    timerStyle: 'pillCountdown',
+    badgeBgColor: '#38bdf8',
+    badgeTextColor: '#04102b',
+    explanationBgColor: '#07173b',
+    explanationTextColor: '#e0f2fe',
+    slideTransition: 'whipPanBlur',
+    videoProgressBarColor: '#38bdf8',
+  },
+  lavenderStudio: {
+    timerStyle: 'circle',
+    badgeBgColor: '#a78bfa',
+    badgeTextColor: '#110b2e',
+    explanationBgColor: '#17123d',
+    explanationTextColor: '#ede9fe',
+    slideTransition: 'zoomFade',
+    videoProgressBarColor: '#a78bfa',
+  },
+  candyPop3D: {
+    timerStyle: 'circle',
+    badgeBgColor: '#facc15',
+    badgeTextColor: '#4c0519',
+    explanationBgColor: '#4a0d38',
+    explanationTextColor: '#fdf2f8',
+    slideTransition: 'zoomPunch',
+    videoProgressBarColor: '#facc15',
+  },
+  quantumPhysics: {
+    timerStyle: 'neonRing',
+    badgeBgColor: '#06b6d4',
+    badgeTextColor: '#031520',
+    explanationBgColor: '#062030',
+    explanationTextColor: '#cffafe',
+    slideTransition: 'zoomFade',
+    videoProgressBarColor: '#22d3ee',
+  },
+  noirCinema16x9: {
+    timerStyle: 'channelBox',
+    badgeBgColor: '#f59e0b',
+    badgeTextColor: '#140f0a',
+    explanationBgColor: '#14110f',
+    explanationTextColor: '#fef3c7',
+    slideTransition: 'shutterSplit',
+    videoProgressBarColor: '#f59e0b',
   },
 };
 
@@ -4477,6 +4873,668 @@ function applyStudioThemePresetInternal(
     };
   }
 
+  if (presetId === 'obsidianRoyal') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'obsidianRoyal',
+      bgDimOpacity: 0.08,
+      bgMotion: 'zoomAndParticles',
+      fontFamily: 'Cairo',
+      boxStyle: 'glass',
+      borderStyle: 'gradientNeon',
+      shadowIntensity: 1.25,
+      glowIntensity: 0.42,
+      boxGloss: true,
+      enhanceAppearance: true,
+      questionTextColor: '#FFFFFF',
+      questionBoxColor: '#0b183a',
+      questionBoxOpacity: 0.92,
+      questionBorderColor: '#38bdf8',
+      questionBorderWidth: 4,
+      questionBorderRadius: 26,
+      optionTextColor: '#F8FAFC',
+      optionBoxColor: '#10224f',
+      optionBoxOpacity: 0.92,
+      optionBorderColor: '#facc15',
+      optionBorderWidth: 3,
+      optionBorderRadius: 22,
+      optionLabelStyle: 'arabic',
+      optionLabelBgColor: '#38bdf8',
+      optionLabelTextColor: '#061028',
+      correctColor: '#00B050',
+      wrongColor: '#ef4444',
+      revealStyle: 'scaleCheck',
+      revealConfetti: true,
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#0b183a',
+      timerColor: '#e0f2fe',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'rubyVelvet') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'rubyVelvet',
+      bgDimOpacity: 0.08,
+      bgMotion: 'particles',
+      fontFamily: 'El Messiri',
+      boxStyle: 'layeredCard',
+      borderStyle: 'gradientGold',
+      shadowIntensity: 1.3,
+      glowIntensity: 0.35,
+      boxGloss: true,
+      enhanceAppearance: true,
+      questionTextColor: '#FFFBEB',
+      questionBoxColor: '#3a0715',
+      questionBoxOpacity: 0.94,
+      questionBorderColor: '#f59e0b',
+      questionBorderWidth: 4,
+      questionBorderRadius: 26,
+      optionTextColor: '#FFFFFF',
+      optionBoxColor: '#4c0b1d',
+      optionBoxOpacity: 0.92,
+      optionBorderColor: '#fb7185',
+      optionBorderWidth: 3,
+      optionBorderRadius: 20,
+      optionLabelStyle: 'arabic',
+      optionLabelBgColor: '#f59e0b',
+      optionLabelTextColor: '#2a0610',
+      correctColor: '#10b981',
+      wrongColor: '#f43f5e',
+      revealStyle: 'highlightGlow',
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#3a0715',
+      timerColor: '#fde68a',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'cyberGoldHud') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'cyberGoldHud',
+      bgDimOpacity: 0.1,
+      bgMotion: 'neonTunnel',
+      fontFamily: 'IBM Plex Sans Arabic',
+      boxStyle: 'chamfer',
+      borderStyle: 'gradientNeon',
+      shadowIntensity: 1.25,
+      glowIntensity: 0.55,
+      boxGloss: true,
+      enhanceAppearance: true,
+      questionTextColor: '#FFFFFF',
+      questionBoxColor: '#0f172a',
+      questionBoxOpacity: 0.94,
+      questionBorderColor: '#facc15',
+      questionBorderWidth: 4,
+      questionBorderRadius: 16,
+      optionTextColor: '#F8FAFC',
+      optionBoxColor: '#131d33',
+      optionBoxOpacity: 0.92,
+      optionBorderColor: '#22d3ee',
+      optionBorderWidth: 3,
+      optionBorderRadius: 14,
+      optionLabelStyle: 'numbers',
+      optionLabelBgColor: '#facc15',
+      optionLabelTextColor: '#090d16',
+      correctColor: '#10b981',
+      wrongColor: '#f43f5e',
+      revealStyle: 'scaleCheck',
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#0f172a',
+      timerColor: '#fef08a',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'desertCrescent') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'desertCrescent',
+      bgDimOpacity: 0.08,
+      bgMotion: 'slowZoom',
+      fontFamily: 'Reem Kufi',
+      boxStyle: 'layeredCard',
+      borderStyle: 'gradientGold',
+      shadowIntensity: 1.2,
+      glowIntensity: 0.3,
+      boxGloss: true,
+      enhanceAppearance: true,
+      questionTextColor: '#FFFBEB',
+      questionBoxColor: '#0f2824',
+      questionBoxOpacity: 0.94,
+      questionBorderColor: '#e0a96d',
+      questionBorderWidth: 4,
+      questionBorderRadius: 26,
+      optionTextColor: '#F8FAFC',
+      optionBoxColor: '#15342f',
+      optionBoxOpacity: 0.92,
+      optionBorderColor: '#c88d55',
+      optionBorderWidth: 3,
+      optionBorderRadius: 20,
+      optionLabelStyle: 'arabic',
+      optionLabelBgColor: '#e0a96d',
+      optionLabelTextColor: '#0a1917',
+      correctColor: '#10b981',
+      wrongColor: '#ef4444',
+      revealStyle: 'highlightGlow',
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#0f2824',
+      timerColor: '#fde68a',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'papyrusScroll') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'papyrusScroll',
+      bgDimOpacity: 0,
+      bgMotion: 'none',
+      fontFamily: 'Aref Ruqaa',
+      boxStyle: 'flat',
+      borderStyle: 'double',
+      shadowIntensity: 0.9,
+      glowIntensity: 0,
+      boxGloss: false,
+      enhanceAppearance: true,
+      questionTextColor: '#3b1806',
+      questionBoxColor: '#fff9ec',
+      questionBoxOpacity: 0.96,
+      questionBorderColor: '#92400e',
+      questionBorderWidth: 4,
+      questionBorderRadius: 22,
+      optionTextColor: '#451a03',
+      optionBoxColor: '#fef5e2',
+      optionBoxOpacity: 0.96,
+      optionBorderColor: '#b45309',
+      optionBorderWidth: 3,
+      optionBorderRadius: 18,
+      optionLabelStyle: 'arabic',
+      optionLabelBgColor: '#92400e',
+      optionLabelTextColor: '#fef3c7',
+      correctColor: '#15803d',
+      wrongColor: '#b91c1c',
+      revealStyle: 'redWrongGreenCorrect',
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#fff9ec',
+      timerColor: '#78350f',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'midnightCobalt') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'midnightCobalt',
+      bgDimOpacity: 0.08,
+      bgMotion: 'zoomAndParticles',
+      fontFamily: 'Changa',
+      boxStyle: 'bevel3d',
+      borderStyle: 'gradientGold',
+      shadowIntensity: 1.3,
+      glowIntensity: 0.4,
+      boxGloss: true,
+      enhanceAppearance: true,
+      questionTextColor: '#FFFFFF',
+      questionBoxColor: '#091844',
+      questionBoxOpacity: 0.95,
+      questionBorderColor: '#facc15',
+      questionBorderWidth: 5,
+      questionBorderRadius: 24,
+      optionTextColor: '#FFFFFF',
+      optionBoxColor: '#0e2461',
+      optionBoxOpacity: 0.94,
+      optionBorderColor: '#60a5fa',
+      optionBorderWidth: 4,
+      optionBorderRadius: 20,
+      optionLabelStyle: 'arabic',
+      optionLabelBgColor: '#facc15',
+      optionLabelTextColor: '#081438',
+      correctColor: '#00B050',
+      wrongColor: '#dc2626',
+      revealStyle: 'redWrongGreenCorrect',
+      revealConfetti: true,
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#091844',
+      timerColor: '#fef08a',
+      showPrizeLadder: true,
+      prizeLadderStyle: current.prizeLadderStyle || 'topStrip',
+    };
+  }
+
+  if (presetId === 'emeraldMosque') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'emeraldMosque',
+      bgDimOpacity: 0.1,
+      bgMotion: 'particles',
+      fontFamily: 'Amiri',
+      boxStyle: 'millionaireHex',
+      borderStyle: 'double',
+      shadowIntensity: 1.2,
+      glowIntensity: 0.35,
+      boxGloss: true,
+      enhanceAppearance: true,
+      questionTextColor: '#FFFBEB',
+      questionBoxColor: '#04291d',
+      questionBoxOpacity: 0.95,
+      questionBorderColor: '#d4af37',
+      questionBorderWidth: 4,
+      questionBorderRadius: 24,
+      optionTextColor: '#FFFFFF',
+      optionBoxColor: '#063626',
+      optionBoxOpacity: 0.94,
+      optionBorderColor: '#d4af37',
+      optionBorderWidth: 3,
+      optionBorderRadius: 20,
+      optionLabelStyle: 'arabic',
+      optionLabelBgColor: '#d4af37',
+      optionLabelTextColor: '#042117',
+      correctColor: '#10b981',
+      wrongColor: '#ef4444',
+      revealStyle: 'highlightGlow',
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#04291d',
+      timerColor: '#fde68a',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'volcanicMagma') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'volcanicMagma',
+      bgDimOpacity: 0.1,
+      bgMotion: 'zoomAndParticles',
+      fontFamily: 'Lalezar',
+      boxStyle: 'chamfer',
+      borderStyle: 'gradientNeon',
+      shadowIntensity: 1.35,
+      glowIntensity: 0.52,
+      boxGloss: true,
+      enhanceAppearance: true,
+      questionTextColor: '#FFFFFF',
+      questionBoxColor: '#260b04',
+      questionBoxOpacity: 0.94,
+      questionBorderColor: '#f97316',
+      questionBorderWidth: 5,
+      questionBorderRadius: 18,
+      optionTextColor: '#FFF7ED',
+      optionBoxColor: '#361006',
+      optionBoxOpacity: 0.92,
+      optionBorderColor: '#fb923c',
+      optionBorderWidth: 3,
+      optionBorderRadius: 16,
+      optionLabelStyle: 'numbers',
+      optionLabelBgColor: '#f97316',
+      optionLabelTextColor: '#1a0602',
+      correctColor: '#22c55e',
+      wrongColor: '#dc2626',
+      revealStyle: 'scaleCheck',
+      revealConfetti: true,
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#260b04',
+      timerColor: '#fed7aa',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'neonSynthWave') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'neonSynthWave',
+      bgDimOpacity: 0.1,
+      bgMotion: 'neonTunnel',
+      fontFamily: 'Rubik',
+      boxStyle: 'glass',
+      borderStyle: 'gradientNeon',
+      shadowIntensity: 1.3,
+      glowIntensity: 0.65,
+      boxGloss: true,
+      enhanceAppearance: true,
+      questionTextColor: '#FFFFFF',
+      questionBoxColor: '#1d0736',
+      questionBoxOpacity: 0.9,
+      questionBorderColor: '#ec4899',
+      questionBorderWidth: 4,
+      questionBorderRadius: 24,
+      optionTextColor: '#FAF5FF',
+      optionBoxColor: '#290b4a',
+      optionBoxOpacity: 0.88,
+      optionBorderColor: '#22d3ee',
+      optionBorderWidth: 3,
+      optionBorderRadius: 20,
+      optionLabelStyle: 'english',
+      optionLabelBgColor: '#ec4899',
+      optionLabelTextColor: '#FFFFFF',
+      correctColor: '#10b981',
+      wrongColor: '#f43f5e',
+      revealStyle: 'scaleCheck',
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#1d0736',
+      timerColor: '#f0abfc',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'forestSage') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'forestSage',
+      bgDimOpacity: 0,
+      bgMotion: 'none',
+      fontFamily: 'Readex Pro',
+      boxStyle: 'pill3d',
+      borderStyle: 'solid',
+      shadowIntensity: 0.85,
+      glowIntensity: 0,
+      boxGloss: false,
+      enhanceAppearance: true,
+      questionTextColor: '#052e16',
+      questionBoxColor: '#ffffff',
+      questionBoxOpacity: 0.97,
+      questionBorderColor: '#16a34a',
+      questionBorderWidth: 3,
+      questionBorderRadius: 28,
+      optionTextColor: '#14532d',
+      optionBoxColor: '#f8fcf9',
+      optionBoxOpacity: 0.97,
+      optionBorderColor: '#4ade80',
+      optionBorderWidth: 3,
+      optionBorderRadius: 28,
+      optionLabelStyle: 'arabic',
+      optionLabelBgColor: '#15803d',
+      optionLabelTextColor: '#FFFFFF',
+      correctColor: '#00B050',
+      wrongColor: '#dc2626',
+      revealStyle: 'redWrongGreenCorrect',
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#ffffff',
+      timerColor: '#14532d',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'ivoryEditorial') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'ivoryEditorial',
+      bgDimOpacity: 0,
+      bgMotion: 'none',
+      fontFamily: 'Mada',
+      boxStyle: 'flat',
+      borderStyle: 'solid',
+      shadowIntensity: 0.7,
+      glowIntensity: 0,
+      boxGloss: false,
+      enhanceAppearance: true,
+      questionTextColor: '#0f172a',
+      questionBoxColor: '#ffffff',
+      questionBoxOpacity: 0.98,
+      questionBorderColor: '#1e293b',
+      questionBorderWidth: 3,
+      questionBorderRadius: 18,
+      optionTextColor: '#1e293b',
+      optionBoxColor: '#ffffff',
+      optionBoxOpacity: 0.98,
+      optionBorderColor: '#94a3b8',
+      optionBorderWidth: 2,
+      optionBorderRadius: 14,
+      optionLabelStyle: 'numbers',
+      optionLabelBgColor: '#0f172a',
+      optionLabelTextColor: '#faf8f4',
+      correctColor: '#00B050',
+      wrongColor: '#dc2626',
+      revealStyle: 'redWrongGreenCorrect',
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#ffffff',
+      timerColor: '#0f172a',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'championsNight') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'championsNight',
+      bgDimOpacity: 0.08,
+      bgMotion: 'zoomAndParticles',
+      fontFamily: 'Changa',
+      boxStyle: 'bevel3d',
+      borderStyle: 'gradientNeon',
+      shadowIntensity: 1.3,
+      glowIntensity: 0.45,
+      boxGloss: true,
+      enhanceAppearance: true,
+      questionTextColor: '#FFFFFF',
+      questionBoxColor: '#07173d',
+      questionBoxOpacity: 0.94,
+      questionBorderColor: '#38bdf8',
+      questionBorderWidth: 4,
+      questionBorderRadius: 24,
+      optionTextColor: '#F8FAFC',
+      optionBoxColor: '#0b2257',
+      optionBoxOpacity: 0.94,
+      optionBorderColor: '#cbd5e1',
+      optionBorderWidth: 3,
+      optionBorderRadius: 20,
+      optionLabelStyle: 'numbers',
+      optionLabelBgColor: '#38bdf8',
+      optionLabelTextColor: '#04102b',
+      correctColor: '#00B050',
+      wrongColor: '#ef4444',
+      revealStyle: 'scaleCheck',
+      revealConfetti: true,
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#07173d',
+      timerColor: '#bae6fd',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'lavenderStudio') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'lavenderStudio',
+      bgDimOpacity: 0.08,
+      bgMotion: 'auroraWaves',
+      fontFamily: 'Almarai',
+      boxStyle: 'glass',
+      borderStyle: 'solid',
+      shadowIntensity: 1.15,
+      glowIntensity: 0.35,
+      boxGloss: true,
+      enhanceAppearance: true,
+      questionTextColor: '#FFFFFF',
+      questionBoxColor: '#1b1647',
+      questionBoxOpacity: 0.9,
+      questionBorderColor: '#a78bfa',
+      questionBorderWidth: 4,
+      questionBorderRadius: 28,
+      optionTextColor: '#F5F3FF',
+      optionBoxColor: '#231d59',
+      optionBoxOpacity: 0.9,
+      optionBorderColor: '#c4b5fd',
+      optionBorderWidth: 3,
+      optionBorderRadius: 24,
+      optionLabelStyle: 'arabic',
+      optionLabelBgColor: '#a78bfa',
+      optionLabelTextColor: '#110b2e',
+      correctColor: '#10b981',
+      wrongColor: '#f43f5e',
+      revealStyle: 'highlightGlow',
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#1b1647',
+      timerColor: '#ede9fe',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'candyPop3D') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'candyPop3D',
+      bgDimOpacity: 0.05,
+      bgMotion: 'particles',
+      fontFamily: 'Marhey',
+      boxStyle: 'bevel3d',
+      borderStyle: 'solid',
+      shadowIntensity: 1.25,
+      glowIntensity: 0.4,
+      boxGloss: true,
+      enhanceAppearance: true,
+      questionTextColor: '#FFFFFF',
+      questionBoxColor: '#4c0d39',
+      questionBoxOpacity: 0.94,
+      questionBorderColor: '#facc15',
+      questionBorderWidth: 5,
+      questionBorderRadius: 30,
+      optionTextColor: '#FFFFFF',
+      optionBoxColor: '#66124d',
+      optionBoxOpacity: 0.94,
+      optionBorderColor: '#34d399',
+      optionBorderWidth: 4,
+      optionBorderRadius: 26,
+      optionLabelStyle: 'numbers',
+      optionLabelBgColor: '#facc15',
+      optionLabelTextColor: '#4c0519',
+      correctColor: '#22c55e',
+      wrongColor: '#fb7185',
+      revealStyle: 'scaleCheck',
+      revealConfetti: true,
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#4c0d39',
+      timerColor: '#fef08a',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'quantumPhysics') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'quantumPhysics',
+      bgDimOpacity: 0.08,
+      bgMotion: 'auroraWaves',
+      fontFamily: 'IBM Plex Sans Arabic',
+      boxStyle: 'glass',
+      borderStyle: 'gradientNeon',
+      shadowIntensity: 1.2,
+      glowIntensity: 0.48,
+      boxGloss: true,
+      enhanceAppearance: true,
+      questionTextColor: '#ECFEFF',
+      questionBoxColor: '#072233',
+      questionBoxOpacity: 0.91,
+      questionBorderColor: '#06b6d4',
+      questionBorderWidth: 4,
+      questionBorderRadius: 24,
+      optionTextColor: '#F0F9FF',
+      optionBoxColor: '#0a2d42',
+      optionBoxOpacity: 0.9,
+      optionBorderColor: '#38bdf8',
+      optionBorderWidth: 3,
+      optionBorderRadius: 20,
+      optionLabelStyle: 'english',
+      optionLabelBgColor: '#06b6d4',
+      optionLabelTextColor: '#031520',
+      correctColor: '#10b981',
+      wrongColor: '#f43f5e',
+      revealStyle: 'scaleCheck',
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#072233',
+      timerColor: '#a5f3fc',
+      showPrizeLadder: false,
+    };
+  }
+
+  if (presetId === 'noirCinema16x9') {
+    return {
+      ...current,
+      backgroundType: 'preset',
+      presetId: 'noirCinema16x9',
+      bgDimOpacity: 0.12,
+      bgMotion: 'slowZoom',
+      fontFamily: 'Noto Kufi Arabic',
+      boxStyle: 'layeredCard',
+      borderStyle: 'gradientGold',
+      shadowIntensity: 1.3,
+      glowIntensity: 0.25,
+      boxGloss: false,
+      enhanceAppearance: true,
+      questionTextColor: '#FEF3C7',
+      questionBoxColor: '#181412',
+      questionBoxOpacity: 0.95,
+      questionBorderColor: '#f59e0b',
+      questionBorderWidth: 4,
+      questionBorderRadius: 20,
+      optionTextColor: '#F5F5F4',
+      optionBoxColor: '#211c19',
+      optionBoxOpacity: 0.94,
+      optionBorderColor: '#d97706',
+      optionBorderWidth: 3,
+      optionBorderRadius: 16,
+      optionLabelStyle: 'arabic',
+      optionLabelBgColor: '#f59e0b',
+      optionLabelTextColor: '#140f0a',
+      correctColor: '#10b981',
+      wrongColor: '#ef4444',
+      revealStyle: 'redWrongGreenCorrect',
+      showExplanationOnReveal: true,
+      showVideoProgressBar: true,
+      timerMatchBackground: true,
+      timerBgColor: '#181412',
+      timerColor: '#fde68a',
+      showPrizeLadder: false,
+    };
+  }
+
   const preset = PRESET_BACKDROPS.find((p) => p.id === presetId);
   return {
     ...current,
@@ -6387,6 +7445,19 @@ export const HOOK_TEMPLATES: HookTemplatePreset[] = [
     sfxLabel: 'نغمة انتصار 🏆',
     duration: 2.0,
     accentColor: '#00B050',
+  },
+  {
+    id: 'scoreBaitChallenge',
+    title: 'تحدي الدرجة بالتعليقات',
+    badge: 'كم من 10 جبت؟ 💬',
+    emoji: '🎯',
+    hookText: 'كم من 10 بتجيب؟ اكتب نتيجتك في التعليقات بصراحة!',
+    sfxId: 'fanfareBrass',
+    sfxLabel: 'بوق تحدي 🎺',
+    duration: 2.0,
+    accentColor: '#38bdf8',
+    flashTeaser: true,
+    flashText: 'اكتب درجتك الحقيقية بالتعليقات! 👇',
   },
 ];
 

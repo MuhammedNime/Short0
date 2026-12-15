@@ -25,6 +25,7 @@ import {
   createDefaultProject,
   createUniqueId,
   inferProjectWorkspaceType,
+  isValidStudioFontFamily,
 } from '../types/quiz';
 import {
   DEFAULT_STORY_CINEMA_SETTINGS,
@@ -1376,6 +1377,9 @@ export function normalizeLoadedProject(
   mergedTemplate = {
     ...DEFAULT_TEMPLATE,
     ...mergedTemplate,
+    fontFamily: isValidStudioFontFamily(mergedTemplate.fontFamily)
+      ? mergedTemplate.fontFamily
+      : DEFAULT_TEMPLATE.fontFamily,
     aspectRatio:
       mergedTemplate.aspectRatio === '16:9'
         ? '16:9'
@@ -1467,12 +1471,9 @@ export function normalizeLoadedProject(
         : undefined,
     explanationOffsetY: sanitizeNumber(mergedTemplate.explanationOffsetY, 0),
     explanationDuration: Math.max(0, Math.min(12, sanitizeNumber(mergedTemplate.explanationDuration, 0))),
-    explanationFontFamily:
-      mergedTemplate.explanationFontFamily === 'Cairo' ||
-      mergedTemplate.explanationFontFamily === 'Tajawal' ||
-      mergedTemplate.explanationFontFamily === 'Amiri'
-        ? mergedTemplate.explanationFontFamily
-        : 'inherit',
+    explanationFontFamily: isValidStudioFontFamily(mergedTemplate.explanationFontFamily)
+      ? mergedTemplate.explanationFontFamily
+      : 'inherit',
     explanationFontSize: Math.max(20, Math.min(44, sanitizeNumber(mergedTemplate.explanationFontSize, 30))),
     explanationStyle:
       mergedTemplate.explanationStyle === 'pill' || mergedTemplate.explanationStyle === 'minimal'

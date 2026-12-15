@@ -38,11 +38,13 @@ import {
   PRESET_BACKDROPS,
   PresetId,
   RevealStyle,
+  STUDIO_FONT_OPTIONS,
   SlideTransitionStyle,
   TemplateSettings,
   TimerStyle,
   applyCustomTemplateSettings,
   applyStudioThemePreset,
+  getFontFamilyCss,
   resetThemeToPresetOriginal,
 } from '../types/quiz';
 import {
@@ -156,12 +158,7 @@ export const MiniThemeStagePreview: React.FC<MiniThemePreviewProps> = ({
               }
             : { backgroundColor: template.solidBgColor || '#0f172a' };
 
-  const fontFamilyCSS =
-    template.fontFamily === 'Amiri'
-      ? "'Amiri', serif"
-      : template.fontFamily === 'Tajawal'
-        ? "'Tajawal', sans-serif"
-        : "'Cairo', sans-serif";
+  const fontFamilyCSS = getFontFamilyCss(template.fontFamily);
 
   const qRadius = Math.min(14, Math.max(4, Math.round((template.questionBorderRadius || 24) * 0.25)));
   const oRadius = Math.min(12, Math.max(4, Math.round((template.optionBorderRadius || 20) * 0.25)));
@@ -1057,9 +1054,11 @@ export const ThemesLibraryModal: React.FC<ThemesLibraryModalProps> = ({
                         }
                         className="px-2.5 py-2 rounded-lg bg-[var(--surface)] border border-[var(--pline)] text-xs"
                       >
-                        <option value="Cairo">القاهرة (Cairo)</option>
-                        <option value="Tajawal">تجوال (Tajawal)</option>
-                        <option value="Amiri">أميري (Amiri)</option>
+                        {STUDIO_FONT_OPTIONS.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.label}
+                          </option>
+                        ))}
                       </select>
                     </label>
 
@@ -1502,9 +1501,11 @@ export const ThemesLibraryModal: React.FC<ThemesLibraryModalProps> = ({
                     }
                     className="px-2 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--pline)] text-[11px] font-bold"
                   >
-                    <option value="Cairo">خط القاهرة</option>
-                    <option value="Tajawal">خط تجوال</option>
-                    <option value="Amiri">خط أميري</option>
+                    {STUDIO_FONT_OPTIONS.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.label}
+                      </option>
+                    ))}
                   </select>
                   <select
                     value={draftTemplate.timerStyle}

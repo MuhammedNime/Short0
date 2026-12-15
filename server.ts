@@ -2435,6 +2435,22 @@ ${diversityDirective}
         'crimsonArena',
         'quizProSignature',
         'darkCinematic',
+        'obsidianRoyal',
+        'rubyVelvet',
+        'cyberGoldHud',
+        'desertCrescent',
+        'papyrusScroll',
+        'midnightCobalt',
+        'emeraldMosque',
+        'volcanicMagma',
+        'neonSynthWave',
+        'forestSage',
+        'ivoryEditorial',
+        'championsNight',
+        'lavenderStudio',
+        'candyPop3D',
+        'quantumPhysics',
+        'noirCinema16x9',
       ]);
 
       const VALID_TYPES = new Set([
@@ -2481,7 +2497,14 @@ ${diversityDirective}
         'math',
       ]);
 
-      const VALID_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+      const VALID_VOICES = new Set([
+        'Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr',
+        'Aoede', 'Leda', 'Orus', 'Callirrhoe', 'Autonoe',
+        'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina',
+        'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar',
+        'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird',
+        'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat',
+      ]);
 
       const avoidNormalized = new Set(
         (Array.isArray(avoidQuestions) ? avoidQuestions : [])
@@ -2519,9 +2542,9 @@ ${diversityDirective}
 
 قواعد التصميم والإخراج:
 - aspectRatio: اختر "16:9" إذا طلب فيديو طويل/ماراثون/أفقي أو كان عدد الفقرات >= 8، و"9:16" للشورتس/التيك توك/الريلز السريعة، إلا إذا فضّل المستخدم نسبة محددة: (${aspectRatioPref}).
-- presetId: اختر من القائمة فقط: marathonGrandArena, neonCyber, goldenQuizShow, luxuryGold, natureEmerald, emerald, islamicAndalusian, documentaryNoir, podcastStudio, atlasGeography, futureObservatory, mysteryVault, ancientHistory, cosmicSpace, modernStudio, channelMath, ramadanLantern, crimsonArena, quizProSignature, darkCinematic.
+- presetId: اختر من القائمة فقط: marathonGrandArena, neonCyber, goldenQuizShow, luxuryGold, natureEmerald, emerald, islamicAndalusian, documentaryNoir, podcastStudio, atlasGeography, futureObservatory, mysteryVault, ancientHistory, cosmicSpace, modernStudio, channelMath, ramadanLantern, crimsonArena, quizProSignature, darkCinematic, obsidianRoyal, rubyVelvet, cyberGoldHud, desertCrescent, emeraldMosque, midnightCobalt, championsNight, quantumPhysics, noirCinema16x9.
 - wideLayoutMode: إذا 16:9 استخدم "tvSidebar" للعرض التلفزيوني، وإلا "centered".
-- preferredAiVoice: اختر من: Kore, Puck, Charon, Fenrir, Zephyr (Charon/Kore مناسب للوثائقي والماراثون، Puck/Zephyr للشورتس السريع).
+- preferredAiVoice: اختر من: Kore, Puck, Charon, Fenrir, Zephyr, Aoede, Leda, Orus, Callirrhoe, Autonoe, Enceladus, Iapetus, Umbriel, Algieba, Despina, Erinome, Algenib, Rasalgethi, Laomedeia, Achernar, Alnilam, Schedar, Gacrux, Pulcherrima, Achird, Zubenelgenubi, Vindemiatrix, Sadachbia, Sadaltager, Sulafat (Charon/Orus/Algieba للوثائقي والماراثون، Puck/Sadachbia/Laomedeia للشورتس السريع، Aoede/Gacrux للقصص، Achernar للإسلامي).
 - engagementCtaText: أضف عبارات تفاعل ذكية متباعدة (لايك على فقرة سهلة، اشتراك بالمنتصف، تعليق في الفقرة الأخيرة أو قبل الأخيرة) دون مبالغة.
 - إذا طلب المستخدم صور توضيحية أو ألغاز بصرية/كشف لغز: اجعل shouldGenerateImages=true و/أو shouldGenerateRevealImages=true واكتب visualPromptHint و revealVisualHint عربية دقيقة لكل لغز.
 - إذا أرفق المستخدم أسئلة جاهزة في النص المرفق، التزم باستيرادها كاملة بالترتيب وتنسيقها وتحسين التلميحات وكشف اللغز لكل منها (ما لم يطلب الإضافة عليها).`;
@@ -3240,7 +3263,14 @@ ${safeLocs.map((l) => `- id: "${l.id}" | المكان: ${l.label}${l.subtitle ? 
         return;
       }
 
-      const allowedVoices = ['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr'];
+      const allowedVoices = [
+        'Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr',
+        'Aoede', 'Leda', 'Orus', 'Callirrhoe', 'Autonoe',
+        'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina',
+        'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar',
+        'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird',
+        'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat',
+      ];
       const chosenVoice = allowedVoices.includes(voiceName ?? '') ? voiceName! : 'Kore';
 
       const response = await runWithModelFallback(

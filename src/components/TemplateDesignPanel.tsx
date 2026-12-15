@@ -120,7 +120,9 @@ import {
   QuestionTextAlign,
   QuizProgressStyle,
   RevealStyle,
+  STUDIO_FONT_OPTIONS,
   STUDIO_THEME_ORDER,
+  getFontFamilyCss,
   SafeZonePlatform,
   SlideTransitionStyle,
   SplitScreenPreset,
@@ -2573,17 +2575,20 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
 
         <div className="grid grid-cols-3 gap-2">
           <label className="flex flex-col gap-1">
-            <span className="text-xs text-[var(--pmuted)]">نوع الخط</span>
+            <span className="text-xs text-[var(--pmuted)]">نوع الخط ({STUDIO_FONT_OPTIONS.length})</span>
             <select
               value={template.fontFamily}
               onChange={(e) =>
                 patch({ fontFamily: e.target.value as TemplateSettings['fontFamily'] })
               }
+              style={{ fontFamily: getFontFamilyCss(template.fontFamily) }}
               className="px-2.5 py-2 rounded-lg bg-[var(--surface)] border border-[var(--pline)] text-xs text-[var(--ptxt)] focus:border-[#00B050] focus:outline-none"
             >
-              <option value="Cairo">القاهرة (Cairo)</option>
-              <option value="Tajawal">تجوال (Tajawal)</option>
-              <option value="Amiri">أميري (Amiri)</option>
+              {STUDIO_FONT_OPTIONS.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.label} — {f.tag}
+                </option>
+              ))}
             </select>
           </label>
 
@@ -4486,9 +4491,11 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
                     className="px-2 py-1.5 rounded-lg bg-[var(--panel)] border border-[var(--pline)] text-[11px] text-[var(--ptxt)]"
                   >
                     <option value="">نفس خط المشروع</option>
-                    <option value="Cairo">Cairo</option>
-                    <option value="Tajawal">Tajawal</option>
-                    <option value="Amiri">Amiri</option>
+                    {STUDIO_FONT_OPTIONS.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.label}
+                      </option>
+                    ))}
                   </select>
                 </label>
               </div>
@@ -4970,13 +4977,22 @@ export const TemplateDesignPanel: React.FC<TemplateDesignPanelProps> = ({
                   />
                   <div className="flex flex-wrap gap-1">
                     {[
+                      'كم من 10 جبت؟ اكتب نتيجتك في التعليقات! 🏆',
                       'كم سؤالاً جاوبت صح؟ اكتب نتيجتك بالتعليقات 🔥',
                       'اشترك وتحدى أصدقاءك في التعليقات!',
                     ].map((presetText) => (
                       <button
                         key={presetText}
                         type="button"
-                        onClick={() => patch({ endCtaText: presetText })}
+                        onClick={() =>
+                          patch({
+                            endCtaText: presetText,
+                            endCommentPollText:
+                              presetText.includes('كم من 10')
+                                ? 'اكتب نتيجتك الصادقة في التعليقات 👇'
+                                : template.endCommentPollText,
+                          })
+                        }
                         className="px-2 py-0.5 rounded bg-[var(--panel)] border border-[var(--pline)] hover:border-[#00B050] text-[10px] text-[var(--pmuted)] hover:text-[var(--ptxt)] cursor-pointer"
                       >
                         {presetText}

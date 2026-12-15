@@ -214,7 +214,7 @@ export const InteractiveChallengePage: React.FC<InteractiveChallengePageProps> =
           onClick={onNavigateHome}
           className="px-5 py-2.5 rounded-xl bg-[#00B050] hover:bg-[#00c85b] text-white text-sm font-bold cursor-pointer"
         >
-          العودة إلى استوديو كويز برو
+          العودة إلى كويز فورج برو
         </button>
       </div>
     );

@@ -229,7 +229,7 @@ function updateMediaSessionMetadata(label: string): void {
     if (typeof MediaMetadata !== 'undefined') {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: label || 'جارٍ العمل في الخلفية...',
-        artist: 'استوديو كويز برو',
+        artist: 'كويز فورج برو',
         album: 'إنتاج وتصدير الفيديو بالذكاء الاصطناعي',
       });
     }

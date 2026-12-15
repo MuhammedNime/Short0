@@ -16,7 +16,7 @@ import {
   SeriesStylePreset,
   ThumbnailConcept,
 } from '../types/series';
-import type { PresetId, SlideTransitionStyle } from '../types/quiz';
+import { PresetId, SlideTransitionStyle, isValidStudioFontFamily } from '../types/quiz';
 
 export const DEFAULT_BRAND_PRESET: BrandPreset = {
   id: 'brand-quizpro-emerald',
@@ -183,7 +183,14 @@ const VALID_TRANSITIONS = new Set<SlideTransitionStyle>([
   'wipeGold',
 ]);
 const VALID_FACT_STATUSES = new Set<FactCheckStatus>(['verified', 'needs_review', 'flagged']);
-const VALID_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+const VALID_VOICES = new Set([
+  'Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr',
+  'Aoede', 'Leda', 'Orus', 'Callirrhoe', 'Autonoe',
+  'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina',
+  'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar',
+  'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird',
+  'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat',
+]);
 
 function safeString(val: unknown, fallback = ''): string {
   return typeof val === 'string' ? val : fallback;
@@ -232,10 +239,9 @@ export function migrateBrandPresetSchema(raw: unknown): BrandPreset {
     : DEFAULT_BRAND_PRESET.narrator.voice;
 
   const fontRaw = safeString(typoSrc.fontFamily, DEFAULT_BRAND_PRESET.typography.fontFamily);
-  const fontFamily =
-    fontRaw === 'Tajawal' || fontRaw === 'Amiri' || fontRaw === 'Cairo'
-      ? fontRaw
-      : DEFAULT_BRAND_PRESET.typography.fontFamily;
+  const fontFamily = isValidStudioFontFamily(fontRaw)
+    ? fontRaw
+    : DEFAULT_BRAND_PRESET.typography.fontFamily;
 
   return {
     id: safeString(src.id, DEFAULT_BRAND_PRESET.id),

@@ -13,6 +13,7 @@ import {
   LogOut,
   RefreshCw,
   RotateCcw,
+  Share2,
   Sparkles,
   Youtube,
 } from 'lucide-react';
@@ -105,6 +106,35 @@ export const YouTubePublishPanel: React.FC<YouTubePublishPanelProps> = ({
   const [webLinkError, setWebLinkError] = useState('');
   const [challengeUrl, setChallengeUrl] = useState('');
   const [isBuildingChallenge, setIsBuildingChallenge] = useState(false);
+  const [sharePlatform, setSharePlatform] = useState<'tiktok' | 'instagram' | 'shorts' | 'facebook'>('tiktok');
+
+  const multiPlatformText = React.useMemo(() => {
+    const baseTitle = (publishKit.title || project.name || 'تحدي اليوم').trim();
+    const baseDesc = (publishKit.description || '').trim();
+    const firstQuestion = project.slides[0]?.question?.trim() || '';
+    const extraTags = tagsInput
+      .split(/[،,]+/)
+      .map((t) => t.trim().replace(/^#/, '').replace(/\s+/g, '_'))
+      .filter(Boolean)
+      .slice(0, 6)
+      .map((t) => `#${t}`);
+    const linkLine = challengeUrl ? `\n🔗 جرب التحدي التفاعلي: ${challengeUrl}` : '';
+
+    if (sharePlatform === 'tiktok') {
+      const tags = ['#تيك_توك_العرب', '#تحدي', '#أسئلة', '#معلومات', '#fyp', ...extraTags];
+      return `${baseTitle} 🔥\n${firstQuestion ? `❓ ${firstQuestion}\n` : ''}كم جبت من ${Math.max(1, project.slides.length)}؟ اكتب نتيجتك في التعليقات! 👇${linkLine}\n\n${[...new Set(tags)].join(' ')}`.trim();
+    }
+    if (sharePlatform === 'instagram') {
+      const tags = ['#ريلز', '#مسابقات', '#ذكاء', '#ثقافة_عامة', '#reels', ...extraTags];
+      return `✨ ${baseTitle}\n${baseDesc ? `${baseDesc}\n` : ''}💬 منشن صديقك وتحداه يجيبها كلها صح!${linkLine}\n.\n.\n${[...new Set(tags)].join(' ')}`.trim();
+    }
+    if (sharePlatform === 'facebook') {
+      const tags = ['#ريلز_فيسبوك', '#تحدي_المعرفة', '#مسابقة_يومية', ...extraTags];
+      return `🏆 ${baseTitle}\n${firstQuestion ? `السؤال الأول: ${firstQuestion}\n` : ''}${baseDesc ? `${baseDesc}\n` : ''}شاركنا إجابتك في التعليقات وأرسل التحدي لأصدقائك!${linkLine}\n\n${[...new Set(tags)].join(' ')}`.trim();
+    }
+    const tags = ['#Shorts', '#يوتيوب_شورتس', '#أسئلة_وأجوبة', ...extraTags];
+    return `${baseTitle}\n${baseDesc}${linkLine}\n\n${[...new Set(tags)].join(' ')}`.trim();
+  }, [sharePlatform, publishKit.title, publishKit.description, project.name, project.slides, tagsInput, challengeUrl]);
 
   const autoChapters = React.useMemo(
     () => generateYouTubeChaptersFromProject(project),
@@ -799,6 +829,86 @@ export const YouTubePublishPanel: React.FC<YouTubePublishPanelProps> = ({
                 </button>
               )}
             </>
+          )}
+        </div>
+      </section>
+
+      {/* 4b. Multi-Platform Share Pack (TikTok / Instagram Reels / Facebook / Shorts) */}
+      <section className="rounded-xl bg-[var(--surface)] border border-[var(--pline)] p-3.5 flex flex-col gap-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <Share2 className="w-4 h-4 text-[#00B050] shrink-0" />
+            <div className="min-w-0">
+              <h3 className="text-xs font-extrabold text-[var(--ptxt)] truncate">
+                حزمة النشر لجميع المنصات (TikTok · Reels · Facebook)
+              </h3>
+              <p className="text-[10.5px] text-[var(--pmuted)] truncate">
+                نصوص وهاشتاغات مهيأة تلقائياً لكل منصة بضغطة واحدة
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-[var(--panel)] border border-[var(--pline)]">
+          {(
+            [
+              { id: 'tiktok', label: 'TikTok' },
+              { id: 'instagram', label: 'Reels' },
+              { id: 'facebook', label: 'Facebook' },
+              { id: 'shorts', label: 'Shorts' },
+            ] as const
+          ).map((pf) => (
+            <button
+              key={pf.id}
+              type="button"
+              onClick={() => setSharePlatform(pf.id)}
+              className={`py-1.5 px-2 rounded-lg text-[10.5px] font-extrabold transition-colors cursor-pointer ${
+                sharePlatform === pf.id
+                  ? 'bg-[#00B050] text-white'
+                  : 'text-[var(--pmuted)] hover:text-[var(--ptxt)]'
+              }`}
+            >
+              {pf.label}
+            </button>
+          ))}
+        </div>
+
+        <pre className="p-2.5 rounded-xl bg-[var(--panel)] border border-[var(--pline)] text-[11px] leading-relaxed text-[var(--ptxt)] whitespace-pre-wrap break-words font-sans max-h-36 overflow-y-auto">
+          {multiPlatformText}
+        </pre>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void copyText('multiplatform', multiPlatformText)}
+            className="flex-1 min-w-[140px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-[#00B050] hover:bg-[#00c85b] text-white text-[11px] font-extrabold cursor-pointer"
+          >
+            {copiedField === 'multiplatform' ? (
+              <Check className="w-3.5 h-3.5" />
+            ) : (
+              <Copy className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {copiedField === 'multiplatform' ? 'تم النسخ للحافظة ✓' : 'نسخ النص والهاشتاغات'}
+            </span>
+          </button>
+
+          {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+            <button
+              type="button"
+              onClick={() => {
+                void navigator
+                  .share({
+                    title: publishKit.title || project.name,
+                    text: multiPlatformText,
+                  })
+                  .catch(() => {});
+              }}
+              className="flex items-center gap-1.5 py-2 px-3 rounded-lg bg-[var(--panel)] border border-[var(--pline)] hover:border-[#00B050] text-[11px] font-bold text-[var(--ptxt)] cursor-pointer"
+            >
+              <Share2 className="w-3.5 h-3.5 text-[#00B050]" />
+              <span>مشاركة سريعة</span>
+            </button>
           )}
         </div>
       </section>

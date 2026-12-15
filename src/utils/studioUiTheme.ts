@@ -60,7 +60,7 @@ export const STUDIO_UI_SKINS: StudioSkinMeta[] = [
 const STORAGE_KEY = 'shorts_studio_ui_prefs_v1';
 
 export const DEFAULT_STUDIO_UI_PREFS: StudioUiPreferences = {
-  skin: 'obsidian',
+  skin: 'midnight',
   stageSide: 'left',
   cinemaFocus: false,
   showStoryboard: true,
@@ -74,7 +74,7 @@ export function loadStudioUiPreferences(): StudioUiPreferences {
     const parsed = JSON.parse(raw) as Partial<StudioUiPreferences>;
     const validSkins: StudioUiSkin[] = ['obsidian', 'midnight', 'warm', 'light'];
     return {
-      skin: parsed.skin && validSkins.includes(parsed.skin) ? parsed.skin : 'obsidian',
+      skin: parsed.skin && validSkins.includes(parsed.skin) ? parsed.skin : 'midnight',
       stageSide: parsed.stageSide === 'right' ? 'right' : 'left',
       cinemaFocus: Boolean(parsed.cinemaFocus),
       showStoryboard: parsed.showStoryboard !== false,

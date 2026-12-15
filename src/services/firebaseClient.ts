@@ -996,7 +996,14 @@ function makeCloudSafeProjectJson(project: QuizProject): {
   return { safeProject, json };
 }
 
-const ALLOWED_CLOUD_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+const ALLOWED_CLOUD_VOICES = new Set([
+  'Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr',
+  'Aoede', 'Leda', 'Orus', 'Callirrhoe', 'Autonoe',
+  'Enceladus', 'Iapetus', 'Umbriel', 'Algieba', 'Despina',
+  'Erinome', 'Algenib', 'Rasalgethi', 'Laomedeia', 'Achernar',
+  'Alnilam', 'Schedar', 'Gacrux', 'Pulcherrima', 'Achird',
+  'Zubenelgenubi', 'Vindemiatrix', 'Sadachbia', 'Sadaltager', 'Sulafat',
+]);
 
 function isUntouchedDefaultStarterProject(proj: QuizProject): boolean {
   return proj.id === 'default-shorts-project' && (proj.updatedAt || 0) === 0;

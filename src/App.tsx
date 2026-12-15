@@ -165,6 +165,7 @@ const loadStoryStoryboardBar = () => import('./components/StoryStoryboardBar');
 const loadStudioStoryboardBar = () => import('./components/StudioStoryboardBar');
 const loadQuickStartModal = () => import('./components/QuickStartModal');
 const loadStudioAppearanceModal = () => import('./components/StudioAppearanceModal');
+const loadMobileToolsModal = () => import('./components/MobileToolsModal');
 
 const ShortsPreviewStage = lazy(() =>
   loadShortsPreviewStage().then((m) => ({ default: m.ShortsPreviewStage }))
@@ -252,6 +253,9 @@ const QuickStartModal = lazy(() =>
 );
 const StudioAppearanceModal = lazy(() =>
   loadStudioAppearanceModal().then((m) => ({ default: m.StudioAppearanceModal }))
+);
+const MobileToolsModal = lazy(() =>
+  loadMobileToolsModal().then((m) => ({ default: m.MobileToolsModal }))
 );
 
 function preloadStudioTab(tab: StudioTab): void {
@@ -386,7 +390,7 @@ const ApkWebLoginBridge: React.FC<{ onStayInWeb: () => void }> = ({ onStayInWeb 
         <h1 className="text-lg font-extrabold">ربط حساب Google والعودة للتطبيق</h1>
         <p className="text-xs text-[var(--pmuted)] leading-relaxed">
           سجّل دخولك عبر المتصفح بحساب Google / YouTube المطلوب، وسيتم إعادتك تلقائياً إلى تطبيق{' '}
-          <strong>استوديو كويز برو</strong> مسجلاً الدخول وجاهزاً للرفع.
+          <strong>كويز فورج برو</strong> مسجلاً الدخول وجاهزاً للرفع.
         </p>
 
         {!returnDeepLink ? (
@@ -404,7 +408,7 @@ const ApkWebLoginBridge: React.FC<{ onStayInWeb: () => void }> = ({ onStayInWeb 
               href={returnDeepLink}
               className="flex items-center justify-center gap-2 w-full py-3 px-4 rounded-xl bg-[#00B050] hover:bg-[#00c85b] text-white text-xs font-extrabold transition-colors"
             >
-              <span>العودة إلى تطبيق كويز برو الآن</span>
+              <span>العودة إلى تطبيق كويز فورج برو الآن</span>
             </a>
           </div>
         )}
@@ -527,6 +531,8 @@ export default function App({
   const [vaultRefreshTrigger, setVaultRefreshTrigger] = useState(0);
   const [vaultTotalCount, setVaultTotalCount] = useState<number>(0);
   const [isToolsMenuOpen, setIsToolsMenuOpen] = useState(false);
+  const [isMobileToolsOpen, setIsMobileToolsOpen] = useState(false);
+  const [sharedIntentText, setSharedIntentText] = useState<{ id: number; text: string } | null>(null);
   const [hapticsEnabled, setHapticsEnabledState] = useState(() => isHapticsEnabled());
   const [showApkWebBridge, setShowApkWebBridge] = useState(() => {
     if (typeof window === 'undefined' || isAndroidNativeApp()) return false;
@@ -664,6 +670,10 @@ export default function App({
 
   useEffect(() => {
     return setRootBackHandler(() => {
+      if (isMobileToolsOpen) {
+        setIsMobileToolsOpen(false);
+        return true;
+      }
       if (isThumbStudioOpen) {
         setIsThumbStudioOpen(false);
         return true;
@@ -725,7 +735,7 @@ export default function App({
       }
       return false;
     });
-  }, [isThumbStudioOpen, isExportOpen, isQuickStartOpen, isAppearanceOpen, isVaultOpen, isProjectsOpen, isBatchExportOpen, isBrandKitModalOpen, isCalendarOpen, isTranslateVideoOpen, isLockModalOpen, mobileStageMode, tabHistory, activeTab]);
+  }, [isMobileToolsOpen, isThumbStudioOpen, isExportOpen, isQuickStartOpen, isAppearanceOpen, isVaultOpen, isProjectsOpen, isBatchExportOpen, isBrandKitModalOpen, isCalendarOpen, isTranslateVideoOpen, isLockModalOpen, mobileStageMode, tabHistory, activeTab]);
 
   const handleOpenInteractiveChallengeUrl = useCallback((challengeUrl: string) => {
     try {
@@ -1414,6 +1424,36 @@ export default function App({
     [updateProject]
   );
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const win = window as unknown as {
+      __pendingAndroidSharedText?: string;
+      __onAndroidSharedText?: (text: string) => void;
+    };
+    const handleIncomingSharedText = (rawText: string) => {
+      const clean = (rawText || '').trim();
+      if (!clean) return;
+      triggerHaptic('medium');
+      if (projectRef.current.studioMode === 'storyStudio') {
+        switchStudioMode('quiz');
+      }
+      setSharedIntentText({ id: Date.now(), text: clean });
+      setActiveTab('ai');
+      setAiNotice('تم استلام النص المشارك من الهاتف في المخرج الذكي — جاهز للتحويل إلى فيديو ✓');
+    };
+    win.__onAndroidSharedText = handleIncomingSharedText;
+    if (typeof win.__pendingAndroidSharedText === 'string' && win.__pendingAndroidSharedText.trim()) {
+      const pending = win.__pendingAndroidSharedText;
+      win.__pendingAndroidSharedText = '';
+      handleIncomingSharedText(pending);
+    }
+    return () => {
+      if (win.__onAndroidSharedText === handleIncomingSharedText) {
+        delete win.__onAndroidSharedText;
+      }
+    };
+  }, [switchStudioMode]);
+
   const handleAddStoryScene = useCallback(() => {
     updateProject((prev) => {
       const base = ensureStoryDataOnProject(prev);
@@ -1699,7 +1739,7 @@ export default function App({
             onClick={(e) => e.preventDefault()}
             className="font-display text-sm sm:text-base font-extrabold tracking-tight text-[var(--ptxt)] whitespace-nowrap shrink-0"
           >
-            استوديو كويز برو
+            كويز فورج برو
           </a>
           <span className={`hidden sm:inline text-xs font-bold truncate whitespace-nowrap max-w-[190px] ${
             isStoryStudio ? 'text-amber-400' : 'text-[#00B050] dark:text-[#6ee7b7]'
@@ -2139,6 +2179,19 @@ export default function App({
                       <UploadCloud className="w-3.5 h-3.5 text-[#00B050] shrink-0" />
                       <span>تصدير وجدولة عدة مشاريع</span>
                     </button>
+                    <button
+                      type="button"
+                      onMouseEnter={() => void loadMobileToolsModal()}
+                      onClick={() => {
+                        triggerHaptic('light');
+                        setIsToolsMenuOpen(false);
+                        setIsMobileToolsOpen(true);
+                      }}
+                      className="flex items-center gap-2 w-full px-3 py-2 rounded-lg text-xs font-bold text-[var(--ptxt)] hover:bg-[var(--surface)] transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      <Smartphone className="w-3.5 h-3.5 text-[#00B050] shrink-0" />
+                      <span>أدوات APK والتحديثات والسجل</span>
+                    </button>
                     <PWAInstallButton
                       variant="menuItem"
                       onAction={() => setIsToolsMenuOpen(false)}
@@ -2462,6 +2515,7 @@ export default function App({
                   hasAiPresenter={Boolean(project.template.aiPresenter?.enabled)}
                   hasExistingSlides={project.slides.length > 0}
                   currentTemplate={project.template}
+                  sharedIntentText={sharedIntentText}
                   onOpenAiPresenterStudio={() => setIsAiPresenterOpen(true)}
                   onOpenLargeVault={() => setIsVaultOpen(true)}
                   onVoiceChange={(voice) =>
@@ -3156,6 +3210,16 @@ export default function App({
               setUseUiSkinOverride(true);
               setUiPrefs(next);
             }}
+          />
+        </Suspense>
+      )}
+
+      {/* APK Updater, Exports History, Cache Cleaner & Device Settings */}
+      {isMobileToolsOpen && (
+        <Suspense fallback={<ModalLoadingFallback />}>
+          <MobileToolsModal
+            isOpen={isMobileToolsOpen}
+            onClose={() => setIsMobileToolsOpen(false)}
           />
         </Suspense>
       )}

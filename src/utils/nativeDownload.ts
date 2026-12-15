@@ -9,6 +9,15 @@ interface AndroidNativeBridgeApi {
   finishShareFileWithText?: (uploadId: string, extraText: string) => string;
   saveFile?: (base64Data: string, fileName: string, mimeType: string) => string;
   shareFile?: (base64Data: string, fileName: string, mimeType: string) => string;
+  getAppVersionInfo?: () => string;
+  vibrate?: (ms: number) => void;
+}
+
+export interface InstalledAppVersionInfo {
+  packageName: string;
+  versionCode: number;
+  versionName: string;
+  isNativeAndroid: boolean;
 }
 
 export interface NativeTransferOptions {
@@ -33,6 +42,52 @@ function getAndroidBridge(): AndroidNativeBridgeApi | null {
 
 export function isAndroidNativeApp(): boolean {
   return Boolean(getAndroidBridge()?.saveFile || getAndroidBridge()?.beginSaveFile);
+}
+
+export function triggerNativeVibrate(ms = 24): boolean {
+  const bridge = getAndroidBridge();
+  if (!bridge?.vibrate) return false;
+  try {
+    bridge.vibrate(Math.max(8, Math.min(200, Math.round(ms))));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getInstalledAppVersionInfo(): InstalledAppVersionInfo {
+  const envMeta =
+    (import.meta as unknown as {
+      env?: { VITE_APP_VERSION_NAME?: string; VITE_APP_VERSION_CODE?: string };
+    }).env ?? {};
+  const fallbackName = (envMeta.VITE_APP_VERSION_NAME || '1.0.0').trim() || '1.0.0';
+  const parsedFallbackCode = Number(envMeta.VITE_APP_VERSION_CODE || '1');
+  const fallbackCode = Number.isFinite(parsedFallbackCode) && parsedFallbackCode > 0 ? parsedFallbackCode : 1;
+
+  const bridge = getAndroidBridge();
+  if (bridge?.getAppVersionInfo) {
+    try {
+      const raw = bridge.getAppVersionInfo();
+      const parsed = JSON.parse(raw) as Partial<InstalledAppVersionInfo>;
+      if (parsed && typeof parsed.versionName === 'string' && parsed.versionName.trim()) {
+        return {
+          packageName: parsed.packageName || 'com.quizforge.prostudio4',
+          versionCode: typeof parsed.versionCode === 'number' && parsed.versionCode > 0 ? parsed.versionCode : fallbackCode,
+          versionName: parsed.versionName.trim(),
+          isNativeAndroid: true,
+        };
+      }
+    } catch {
+      // fall through to env metadata
+    }
+  }
+
+  return {
+    packageName: 'com.quizforge.prostudio4',
+    versionCode: fallbackCode,
+    versionName: fallbackName,
+    isNativeAndroid: isAndroidNativeApp(),
+  };
 }
 
 export function openExternalBrowserUrl(url: string): boolean {

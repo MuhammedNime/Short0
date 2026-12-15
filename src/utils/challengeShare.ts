@@ -64,7 +64,7 @@ export function buildChallengePayloadFromProject(
     v: 1,
     title: (project.name || 'تحدي الأسئلة السريع').trim(),
     channelName:
-      (project.template.brandChannelName || project.template.brandHandleText || 'استوديو كويز برو').trim(),
+      (project.template.brandChannelName || project.template.brandHandleText || 'كويز فورج برو').trim(),
     accentColor: project.template.brandAccentColor || '#00B050',
     thinkingDuration: Math.max(3, Math.min(30, Math.round(project.timing.thinkingDuration || 5))),
     slides,

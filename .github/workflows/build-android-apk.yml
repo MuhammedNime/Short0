@@ -61,6 +61,8 @@ jobs:
           VITE_OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY || '' }}
           VITE_OPENROUTER_API_KEYS: ${{ secrets.OPENROUTER_API_KEYS || '' }}
           VITE_GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID || '' }}
+          VITE_APP_VERSION_NAME: 1.0.${{ github.run_number }}
+          VITE_APP_VERSION_CODE: ${{ github.run_number }}
         run: npm run build
 
       - name: Initialize & configure Capacitor Android project
@@ -109,6 +111,12 @@ jobs:
                 `            <intent-filter>\n                <action android:name="android.intent.action.VIEW" />\n                <category android:name="android.intent.category.DEFAULT" />\n                <category android:name="android.intent.category.BROWSABLE" />\n                <data android:scheme="${appId}" android:host="youtube-auth" />\n            </intent-filter>\n        </activity>`
               );
             }
+            if (!m.includes("android.intent.action.SEND")) {
+              m = m.replace(
+                "</activity>",
+                `            <intent-filter>\n                <action android:name="android.intent.action.SEND" />\n                <category android:name="android.intent.category.DEFAULT" />\n                <data android:mimeType="text/plain" />\n            </intent-filter>\n        </activity>`
+              );
+            }
             if (!m.includes("BackgroundWorkService")) {
               m = m.replace(
                 "</application>",
@@ -116,6 +124,7 @@ jobs:
               );
             }
             const manifestAdditions = [
+              "<uses-permission android:name=\"android.permission.VIBRATE\" />",
               "<uses-permission android:name=\"android.permission.RECORD_AUDIO\" />",
               "<uses-permission android:name=\"android.permission.MODIFY_AUDIO_SETTINGS\" />",
               "<uses-permission android:name=\"android.permission.WAKE_LOCK\" />",

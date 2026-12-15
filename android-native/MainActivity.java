@@ -6,6 +6,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.media.MediaScannerConnection;
 import android.net.Uri;
@@ -13,6 +14,9 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
 import android.os.PowerManager;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.os.VibratorManager;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.Base64;
@@ -48,6 +52,7 @@ public class MainActivity extends BridgeActivity {
     private static final int REQUEST_APP_PERMISSIONS = 1001;
     private long lastBackPressAt = 0L;
     private volatile String pendingYouTubeAuthUrl = null;
+    private volatile String pendingSharedText = null;
     private volatile boolean isInForeground = true;
     private volatile boolean backgroundWorkActive = false;
 
@@ -119,6 +124,7 @@ public class MainActivity extends BridgeActivity {
         isInForeground = true;
         attachBridgeAndListeners();
         flushPendingYouTubeAuth();
+        flushPendingSharedText();
     }
 
     @Override
@@ -203,6 +209,15 @@ public class MainActivity extends BridgeActivity {
 
     private void handleDeepLinkIntent(Intent intent) {
         if (intent == null) return;
+        String action = intent.getAction();
+        if (Intent.ACTION_SEND.equals(action) && "text/plain".equals(intent.getType())) {
+            String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
+            if (shared != null && !shared.trim().isEmpty()) {
+                pendingSharedText = shared.trim();
+                flushPendingSharedText();
+                return;
+            }
+        }
         Uri data = intent.getData();
         if (data == null) return;
         if ((getPackageName().equals(data.getScheme())
@@ -223,6 +238,20 @@ public class MainActivity extends BridgeActivity {
             String jsArg = JSONObject.quote(url);
             webView.evaluateJavascript(
                     "(function(){ try { if (window.__onAndroidYouTubeAuth) { window.__onAndroidYouTubeAuth(" + jsArg + "); } } catch(e) {} })()",
+                    null
+            );
+        });
+    }
+
+    private void flushPendingSharedText() {
+        final String text = pendingSharedText;
+        if (text == null || this.bridge == null || this.bridge.getWebView() == null) return;
+        final WebView webView = this.bridge.getWebView();
+        pendingSharedText = null;
+        runOnUiThread(() -> {
+            String jsArg = JSONObject.quote(text);
+            webView.evaluateJavascript(
+                    "(function(){ try { if (window.__onAndroidSharedText) { window.__onAndroidSharedText(" + jsArg + "); } else { window.__pendingAndroidSharedText = " + jsArg + "; } } catch(e) {} })()",
                     null
             );
         });
@@ -342,7 +371,7 @@ public class MainActivity extends BridgeActivity {
                     videoValues.put(MediaStore.Video.Media.MIME_TYPE, safeMime);
                     videoValues.put(
                             MediaStore.Video.Media.RELATIVE_PATH,
-                            Environment.DIRECTORY_MOVIES + "/QuizProReels"
+                            Environment.DIRECTORY_MOVIES + "/QuizForgePro"
                     );
                     videoValues.put(MediaStore.Video.Media.IS_PENDING, 1);
                     writePendingMediaStoreFile(
@@ -351,14 +380,14 @@ public class MainActivity extends BridgeActivity {
                             videoValues,
                             sourceFile
                     );
-                    savedLocation = "Movies/QuizProReels";
+                    savedLocation = "Movies/QuizForgePro";
                 } catch (Exception videoTableErr) {
                     ContentValues dlValues = new ContentValues();
                     dlValues.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
                     dlValues.put(MediaStore.Downloads.MIME_TYPE, safeMime);
                     dlValues.put(
                             MediaStore.Downloads.RELATIVE_PATH,
-                            Environment.DIRECTORY_DOWNLOADS + "/QuizProReels"
+                            Environment.DIRECTORY_DOWNLOADS + "/QuizForgePro"
                     );
                     dlValues.put(MediaStore.Downloads.IS_PENDING, 1);
                     writePendingMediaStoreFile(
@@ -367,7 +396,7 @@ public class MainActivity extends BridgeActivity {
                             dlValues,
                             sourceFile
                     );
-                    savedLocation = "Downloads/QuizProReels";
+                    savedLocation = "Downloads/QuizForgePro";
                 }
             } else if (safeMime.startsWith("image/")) {
                 try {
@@ -376,7 +405,7 @@ public class MainActivity extends BridgeActivity {
                     imgValues.put(MediaStore.Images.Media.MIME_TYPE, safeMime);
                     imgValues.put(
                             MediaStore.Images.Media.RELATIVE_PATH,
-                            Environment.DIRECTORY_PICTURES + "/QuizProReels"
+                            Environment.DIRECTORY_PICTURES + "/QuizForgePro"
                     );
                     imgValues.put(MediaStore.Images.Media.IS_PENDING, 1);
                     writePendingMediaStoreFile(
@@ -385,14 +414,14 @@ public class MainActivity extends BridgeActivity {
                             imgValues,
                             sourceFile
                     );
-                    savedLocation = "Pictures/QuizProReels";
+                    savedLocation = "Pictures/QuizForgePro";
                 } catch (Exception imgTableErr) {
                     ContentValues dlValues = new ContentValues();
                     dlValues.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
                     dlValues.put(MediaStore.Downloads.MIME_TYPE, safeMime);
                     dlValues.put(
                             MediaStore.Downloads.RELATIVE_PATH,
-                            Environment.DIRECTORY_DOWNLOADS + "/QuizProReels"
+                            Environment.DIRECTORY_DOWNLOADS + "/QuizForgePro"
                     );
                     dlValues.put(MediaStore.Downloads.IS_PENDING, 1);
                     writePendingMediaStoreFile(
@@ -401,7 +430,7 @@ public class MainActivity extends BridgeActivity {
                             dlValues,
                             sourceFile
                     );
-                    savedLocation = "Downloads/QuizProReels";
+                    savedLocation = "Downloads/QuizForgePro";
                 }
             } else {
                 ContentValues dlValues = new ContentValues();
@@ -409,7 +438,7 @@ public class MainActivity extends BridgeActivity {
                 dlValues.put(MediaStore.Downloads.MIME_TYPE, safeMime);
                 dlValues.put(
                         MediaStore.Downloads.RELATIVE_PATH,
-                        Environment.DIRECTORY_DOWNLOADS + "/QuizProReels"
+                        Environment.DIRECTORY_DOWNLOADS + "/QuizForgePro"
                 );
                 dlValues.put(MediaStore.Downloads.IS_PENDING, 1);
                 writePendingMediaStoreFile(
@@ -418,7 +447,7 @@ public class MainActivity extends BridgeActivity {
                         dlValues,
                         sourceFile
                 );
-                savedLocation = "Downloads/QuizProReels";
+                savedLocation = "Downloads/QuizForgePro";
             }
         } else {
             String dirType = safeMime.startsWith("video/")
@@ -436,13 +465,13 @@ public class MainActivity extends BridgeActivity {
             if (hasStoragePerm) {
                 targetDir = new File(
                         Environment.getExternalStoragePublicDirectory(dirType),
-                        "QuizProReels"
+                        "QuizForgePro"
                 );
-                savedLocation = dirType + "/QuizProReels";
+                savedLocation = dirType + "/QuizForgePro";
             } else {
                 File appDir = getExternalFilesDir(dirType);
-                targetDir = new File(appDir != null ? appDir : getFilesDir(), "QuizProReels");
-                savedLocation = "AppStorage/QuizProReels";
+                targetDir = new File(appDir != null ? appDir : getFilesDir(), "QuizForgePro");
+                savedLocation = "AppStorage/QuizForgePro";
             }
 
             if (!targetDir.exists()) {
@@ -614,6 +643,47 @@ public class MainActivity extends BridgeActivity {
                 return true;
             } catch (Exception e) {
                 return false;
+            }
+        }
+
+        @JavascriptInterface
+        public void vibrate(int ms) {
+            long duration = Math.max(4L, Math.min(250L, ms));
+            try {
+                Vibrator vibrator = null;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    VibratorManager vm = (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                    if (vm != null) {
+                        vibrator = vm.getDefaultVibrator();
+                    }
+                } else {
+                    vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                }
+                if (vibrator == null || !vibrator.hasVibrator()) return;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator.vibrate(VibrationEffect.createOneShot(duration, VibrationEffect.DEFAULT_AMPLITUDE));
+                } else {
+                    vibrator.vibrate(duration);
+                }
+            } catch (Exception ignored) {
+                // ignore vibration errors
+            }
+        }
+
+        @JavascriptInterface
+        public String getAppVersionInfo() {
+            try {
+                PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+                JSONObject obj = new JSONObject();
+                long code = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                        ? info.getLongVersionCode()
+                        : info.versionCode;
+                obj.put("packageName", getPackageName());
+                obj.put("versionCode", code);
+                obj.put("versionName", info.versionName != null ? info.versionName : "1.0.0");
+                return obj.toString();
+            } catch (Exception e) {
+                return "{\"packageName\":\"com.quizforge.prostudio4\",\"versionCode\":0,\"versionName\":\"1.0.0\"}";
             }
         }
 

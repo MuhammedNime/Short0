@@ -305,7 +305,7 @@ export const CreateSeriesPage: React.FC<CreateSeriesPageProps> = ({ onNavigate }
             </div>
             <div className="min-w-0">
               <h1 className="font-display text-sm sm:text-base font-extrabold tracking-tight truncate">
-                استوديو كويز برو
+                كويز فورج برو
               </h1>
               <p className="text-[11px] text-[var(--pmuted)] hidden md:block truncate">
                 سلاسل فيديو مفتوحة بالذكاء الاصطناعي + محرر الشرائح الكامل

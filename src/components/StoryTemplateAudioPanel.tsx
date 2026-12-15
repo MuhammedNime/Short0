@@ -12,6 +12,7 @@ import { soundEngine } from '../audio/soundEngine';
 import { readFileAsDataUrl } from '../storage/projectStore';
 import {
   AudioSettings,
+  STUDIO_FONT_OPTIONS,
   StoryCinemaSettings,
   StoryDialogueStyle,
   StoryPortraitFrameStyle,
@@ -19,11 +20,10 @@ import {
   TimingSettings,
 } from '../types/quiz';
 
-const STORY_FONT_OPTIONS: { id: TemplateSettings['fontFamily']; label: string }[] = [
-  { id: 'Cairo', label: 'Cairo (عصري وواضح)' },
-  { id: 'Tajawal', label: 'Tajawal (أنيق ومقروء)' },
-  { id: 'Amiri', label: 'Amiri (كلاسيكي وتراثي)' },
-];
+const STORY_FONT_OPTIONS = STUDIO_FONT_OPTIONS.map((f) => ({
+  id: f.id,
+  label: `${f.label} · ${f.tag}`,
+}));
 
 interface StoryTemplateAudioPanelProps {
   storySettings: StoryCinemaSettings;
