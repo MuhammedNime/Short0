@@ -87,6 +87,10 @@ import {
 } from '../utils/exportSelection';
 import { recordYouTubePublishToCalendarAsync } from '../storage/calendarStore';
 import { recordExportHistoryEntry } from '../storage/exportsHistory';
+import {
+  countMissingVoiceoverSlides,
+  hydrateQuizProjectVoiceover,
+} from '../series/episodeAudioHydrator';
 import { BackgroundProtectionControl } from './BackgroundProtectionControl';
 import { GoogleSignInButton } from './YouTubePublishPanel';
 
@@ -124,6 +128,8 @@ interface ExportVideoModalProps extends SharedYouTubeProps {
   onOpenThumbnailStudio?: () => void;
   onApplyQuickFixProject?: (updated: QuizProject) => void;
   onOpenBatchProjects?: () => void;
+  defaultAutoVoiceover?: boolean;
+  onProjectUpdated?: (updated: QuizProject) => void;
 }
 
 type ExportScopeMode = 'full' | 'selected' | 'splitBatch' | 'dualRatio';
@@ -186,6 +192,8 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
   onOpenThumbnailStudio,
   onApplyQuickFixProject,
   onOpenBatchProjects,
+  defaultAutoVoiceover,
+  onProjectUpdated,
 }) => {
   const initialExportPrefs = loadSavedExportPrefs();
   const [scopeMode, setScopeMode] = useState<ExportScopeMode>('full');
@@ -241,7 +249,20 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
 
   const activeSlides = useMemo(() => getActiveExportSlides(project.slides), [project.slides]);
   const skippedSlideCount = Math.max(0, project.slides.length - activeSlides.length);
+  const missingVoiceoverCount = useMemo(
+    () => (project.studioMode === 'storyStudio' ? 0 : countMissingVoiceoverSlides(activeSlides)),
+    [activeSlides, project.studioMode]
+  );
+  const [autoHydrateVoiceOnExport, setAutoHydrateVoiceOnExport] = useState<boolean>(() =>
+    Boolean(defaultAutoVoiceover || project.id.startsWith('series-ep-'))
+  );
   const analysisReport = useMemo(() => analyzeProjectBeforeExport(project), [project]);
+
+  useEffect(() => {
+    if (isOpen && (defaultAutoVoiceover || project.id.startsWith('series-ep-'))) {
+      setAutoHydrateVoiceOnExport(true);
+    }
+  }, [isOpen, defaultAutoVoiceover, project.id]);
 
   const abortRef = useRef<AbortController | null>(null);
   const pptxAbortRef = useRef<AbortController | null>(null);
@@ -381,22 +402,83 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
       setProgress(p);
     };
 
-    const exportTask = isStoryMode
-      ? exportStoryVideo(
-          activeProject,
-          handleProgressUpdate,
-          controller.signal,
-          exportOptions
-        )
-      : exportQuizVideo(
-          targetSlides,
-          targetTemplate,
-          activeProject.timing,
-          activeProject.audio,
-          handleProgressUpdate,
-          controller.signal,
-          exportOptions
+    const exportTask = (async (): Promise<ExportResult> => {
+      let effectiveSlides = targetSlides;
+      let effectiveTiming = activeProject.timing;
+
+      if (
+        !isStoryMode &&
+        autoHydrateVoiceOnExport &&
+        countMissingVoiceoverSlides(targetSlides) > 0
+      ) {
+        const missingNow = countMissingVoiceoverSlides(targetSlides);
+        setProgress({
+          progress: 0.03,
+          currentTime: 0,
+          totalDuration: 0,
+          statusText: `جارٍ توليد التعليق الصوتي تلقائياً (${missingNow} مشاهد)...`,
+          stage: 'preparing',
+        });
+
+        const hydratedRes = await hydrateQuizProjectVoiceover(
+          { ...activeProject, slides: targetSlides },
+          {
+            voiceName: activeProject.preferredAiVoice || 'Kore',
+            persist: false,
+            signal: controller.signal,
+            onProgress: (done, total, label) => {
+              setProgress({
+                progress: Math.min(0.18, 0.03 + (done / Math.max(1, total)) * 0.15),
+                currentTime: 0,
+                totalDuration: 0,
+                statusText: label,
+                stage: 'preparing',
+              });
+            },
+          }
         );
+
+        if (controller.signal.aborted) {
+          throw new DOMException('Aborted', 'AbortError');
+        }
+
+        if (hydratedRes.generatedCount > 0) {
+          const hydratedMap = new Map(hydratedRes.project.slides.map((s) => [s.id, s]));
+          const mergedSlides = activeProject.slides.map((s) => hydratedMap.get(s.id) || s);
+          const updatedProject: QuizProject = {
+            ...activeProject,
+            slides: mergedSlides,
+            timing: hydratedRes.project.timing,
+            updatedAt: Date.now(),
+          };
+          effectiveSlides = hydratedRes.project.slides;
+          effectiveTiming = hydratedRes.project.timing;
+          onProjectUpdated?.(updatedProject);
+          onApplyQuickFixProject?.(updatedProject);
+        } else if (hydratedRes.warning) {
+          setSaveNotice(
+            `ملاحظة: تعذر توليد التعليق الصوتي تلقائياً (${hydratedRes.warning}) — سيُصدّر الفيديو بالموسيقى والمؤثرات.`
+          );
+        }
+      }
+
+      return isStoryMode
+        ? exportStoryVideo(
+            activeProject,
+            handleProgressUpdate,
+            controller.signal,
+            exportOptions
+          )
+        : exportQuizVideo(
+            effectiveSlides,
+            targetTemplate,
+            effectiveTiming,
+            activeProject.audio,
+            handleProgressUpdate,
+            controller.signal,
+            exportOptions
+          );
+    })();
 
     void exportTask
       .then(async (res) => {
@@ -1594,6 +1676,30 @@ export const ExportVideoModal: React.FC<ExportVideoModalProps> = ({
                 </div>
               )}
             </div>
+          )}
+
+          {/* Auto-Voiceover Hydration Option when slides lack narration clips */}
+          {!isStoryStudio && missingVoiceoverCount > 0 && (
+            <label className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl bg-[#00B050]/10 border border-[#00B050]/40 cursor-pointer">
+              <div className="flex items-center gap-2 min-w-0">
+                <Volume2 className="w-4 h-4 text-[#00B050] shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-extrabold text-[var(--ptxt)]">
+                    توليد التعليق الصوتي تلقائياً للمشاهد ({missingVoiceoverCount}) قبل التصدير
+                  </p>
+                  <p className="text-[10.5px] text-[var(--pmuted)]">
+                    يضيف صوت المعلق ({project.preferredAiVoice || 'Kore'}) ويحفظه على المشروع
+                  </p>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                disabled={status === 'rendering'}
+                checked={autoHydrateVoiceOnExport}
+                onChange={(e) => setAutoHydrateVoiceOnExport(e.target.checked)}
+                className="w-4 h-4 accent-[#00B050] shrink-0"
+              />
+            </label>
           )}
 
           {/* Pre-Export Pacing, Density & Safe-Zone Analyzer (Quiz Studio) */}

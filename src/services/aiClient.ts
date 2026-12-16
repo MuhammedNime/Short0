@@ -2557,10 +2557,17 @@ export async function generateSlideVoiceoverSafe(
                 .filter(Boolean)
                 .join(' ... ')
             : '';
-      const extraText =
+      const rawExtraText =
         slide.slideType === 'reminderKaraoke'
           ? ''
           : (slide.explanationText || '').trim();
+      const normMain = mainSpoken.replace(/\s+/g, ' ').trim();
+      const normExtra = rawExtraText.replace(/\s+/g, ' ').trim();
+      const extraIsDuplicate =
+        Boolean(normExtra) &&
+        Boolean(normMain) &&
+        (normMain.includes(normExtra.slice(0, 48)) || normExtra.includes(normMain.slice(0, 48)));
+      const extraText = extraIsDuplicate ? '' : rawExtraText;
       const combinedNarration = [mainSpoken, tierLine, extraText].filter(Boolean).join(' ... ');
       if (combinedNarration) {
         onStep?.(

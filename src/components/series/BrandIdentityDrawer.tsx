@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Check, Palette, RotateCcw, Upload, X } from 'lucide-react';
+import { BUILTIN_BG_MUSIC_OPTIONS } from '../../audio/soundEngine';
 import { BrandPreset } from '../../types/series';
-import { PresetId, TemplateSettings } from '../../types/quiz';
+import { BuiltInBgMusicId, PresetId, TemplateSettings } from '../../types/quiz';
 import { BUILTIN_BRAND_PRESETS, migrateBrandPresetSchema } from '../../series/migrations';
+import { resolveSeriesBgMusicPresetId } from '../../series/projectMapper';
 import { readFileAsDataUrl } from '../../storage/projectStore';
 import { triggerHaptic } from '../../utils/haptics';
 
@@ -283,6 +285,58 @@ export const BrandIdentityDrawer: React.FC<BrandIdentityDrawerProps> = ({
                   </option>
                 ))}
               </select>
+            </label>
+          </div>
+
+          {/* Series Background Music */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-3.5 rounded-xl border border-[var(--pline)] bg-[var(--surface)]">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-bold text-[var(--pmuted)]">الموسيقى الخلفية الموحدة</span>
+              <select
+                value={resolveSeriesBgMusicPresetId(draft.music?.builtinId)}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    music: {
+                      ...prev.music,
+                      builtinId: e.target.value as BuiltInBgMusicId,
+                    },
+                  }))
+                }
+                className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-[var(--pline)] bg-[var(--panel)] text-xs sm:text-sm text-[var(--ptxt)]"
+              >
+                {BUILTIN_BG_MUSIC_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-bold text-[var(--pmuted)]">
+                <span>مستوى صوت الموسيقى</span>
+                <span className="font-mono-nums text-[var(--ptxt)]">
+                  {Math.round((draft.music?.volume ?? 0.25) * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={0.8}
+                step={0.02}
+                value={draft.music?.volume ?? 0.25}
+                onChange={(e) =>
+                  setDraft((prev) => ({
+                    ...prev,
+                    music: {
+                      ...prev.music,
+                      volume: Number(e.target.value),
+                    },
+                  }))
+                }
+                className="w-full accent-[#00B050] cursor-pointer mt-2"
+              />
             </label>
           </div>
 

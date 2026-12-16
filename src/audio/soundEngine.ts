@@ -2846,6 +2846,18 @@ class SoundEngine {
         );
       }
 
+      if (slide?.sceneSfxId && slide.sceneSfxId !== 'none') {
+        sfxEvents.push({
+          kind: 'builtin',
+          id: slide.sceneSfxId,
+          volume: slide.sceneSfxVolume ?? 0.55,
+          when: base,
+          maxEnd: Math.min(nextSlideStart - 0.02, base + 2.2),
+          urgent: false,
+          suspenseDurationSec: timing.suspenseDuration,
+        });
+      }
+
       const isNarrative = isNarrativeSlideType(slide?.slideType);
       const qBuf = lookupBuf(slide?.voiceover?.question?.dataUrl);
       const optCount =

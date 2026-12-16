@@ -1,3 +1,4 @@
+import { syncEpisodeToStudioProject } from '../series/episodeAudioHydrator';
 import {
   BUILTIN_BRAND_PRESETS,
   DEFAULT_BRAND_PRESET,
@@ -320,7 +321,13 @@ async function generateSingleEpisodeContentClient(
       return obj;
     },
   });
-  return normalizeBuiltEpisode(rawEp, series, outline.index, existingEpId);
+  const built = normalizeBuiltEpisode(rawEp, series, outline.index, existingEpId);
+  try {
+    const mapped = await syncEpisodeToStudioProject(built, series, { setAsActive: false });
+    return { ...built, projectRef: mapped.id };
+  } catch {
+    return built;
+  }
 }
 
 function persistLocalStateAsync(series: Series): void {

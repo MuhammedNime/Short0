@@ -12,6 +12,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Film,
   FolderPlus,
   ImagePlus,
   Layers,
@@ -32,7 +33,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
-import { soundEngine } from '../audio/soundEngine';
+import { BUILTIN_SFX_OPTIONS, soundEngine } from '../audio/soundEngine';
 import { insertMidRollBreakSlides, isAutoMidRollSlide, removeAutoMidRollSlides } from '../utils/compilationBuilder';
 import { triggerHaptic } from '../utils/haptics';
 import { applyViralEscalationToSlides } from '../utils/videoRetention';
@@ -63,6 +64,7 @@ import {
   pushBankQuestionsToCloud,
 } from '../services/firebaseClient';
 import {
+  BuiltInSfxId,
   DEFAULT_ENGAGEMENT_CTA_TEXT,
   ImageChallengeMode,
   ImageFitMode,
@@ -811,6 +813,23 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
       slideBgDataUrl: dataUrl,
       slideBgName: file.name,
       slideBgDimOpacity: activeSlide.slideBgDimOpacity ?? 0.36,
+      slideBgFit: activeSlide.slideBgFit ?? 'cover',
+    });
+    e.target.value = '';
+  };
+
+  const handleUploadSlideBgVideo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 32 * 1024 * 1024) {
+      setSaveStatusNotice('يفضل أن يكون حجم مقطع فيديو المشهد أقل من 32 ميجابايت لضمان سرعة التصدير.');
+    }
+    const dataUrl = await readFileAsDataUrl(file);
+    onUpdateSlide(activeIndex, {
+      ...activeSlide,
+      slideBgVideoDataUrl: dataUrl,
+      slideBgVideoName: file.name,
+      slideBgDimOpacity: activeSlide.slideBgDimOpacity ?? 0.34,
       slideBgFit: activeSlide.slideBgFit ?? 'cover',
     });
     e.target.value = '';
@@ -2330,6 +2349,15 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
           />
           <input
             ref={(el) => {
+              fileInputsRef.current['slideBgVideo'] = el;
+            }}
+            type="file"
+            accept="video/mp4,video/webm,video/*"
+            onChange={(e) => void handleUploadSlideBgVideo(e)}
+            className="hidden"
+          />
+          <input
+            ref={(el) => {
               fileInputsRef.current['revealImage'] = el;
             }}
             type="file"
@@ -2337,6 +2365,51 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
             onChange={(e) => void handleUploadRevealImage(e)}
             className="hidden"
           />
+
+          {/* 0. Per-Slide Video B-Roll Background */}
+          {activeSlide.slideBgVideoDataUrl && (
+            <div className="flex flex-col gap-2 w-full p-2.5 rounded-lg bg-[var(--surface)] border border-sky-500/45">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="w-9 h-9 rounded-md bg-sky-500/15 border border-sky-500/45 flex items-center justify-center shrink-0">
+                    <Film className="w-4 h-4 text-sky-400" />
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="text-[10px] font-bold text-sky-400">
+                      فيديو خلفية حي (B-Roll)
+                    </span>
+                    <span className="text-[10px] text-[var(--pmuted)] truncate">
+                      {activeSlide.slideBgVideoName || 'مقطع فيديو للمشهد'}
+                    </span>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => fileInputsRef.current['slideBgVideo']?.click()}
+                    title="استبدال فيديو المشهد"
+                    className="p-1.5 rounded-md bg-[var(--panel)] border border-[var(--pline)] hover:border-sky-400 text-[var(--ptxt)] cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSlide(activeIndex, {
+                        ...activeSlide,
+                        slideBgVideoDataUrl: undefined,
+                        slideBgVideoName: undefined,
+                      })
+                    }
+                    title="حذف فيديو المشهد"
+                    className="p-1.5 rounded-md bg-[var(--panel)] border border-[var(--pline)] hover:border-rose-500 text-rose-400 cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* 1. Custom Per-Slide Full Background */}
           {activeSlide.slideBgDataUrl && (
@@ -3091,6 +3164,42 @@ export const SlidesEditorPanel: React.FC<SlidesEditorPanelProps> = ({
                 <span>+ صورة خلفية للشريحة</span>
               </button>
             )}
+            {!activeSlide.slideBgVideoDataUrl && (
+              <button
+                type="button"
+                onClick={() => fileInputsRef.current['slideBgVideo']?.click()}
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--surface)] hover:border-sky-400 border border-[var(--pline)] text-[11px] font-medium text-[var(--ptxt)] transition-colors cursor-pointer"
+              >
+                <Film className="w-3.5 h-3.5 text-sky-400" />
+                <span>+ فيديو B-Roll للمشهد</span>
+              </button>
+            )}
+            <div className="flex items-center gap-1 px-2 py-1 rounded-lg bg-[var(--surface)] border border-[var(--pline)]">
+              <Volume2 className="w-3 h-3 text-[var(--gold)] shrink-0" />
+              <select
+                value={activeSlide.sceneSfxId || 'none'}
+                onChange={(e) => {
+                  const nextSfx = e.target.value as BuiltInSfxId;
+                  onUpdateSlide(activeIndex, {
+                    ...activeSlide,
+                    sceneSfxId: nextSfx === 'none' ? undefined : nextSfx,
+                  });
+                  if (nextSfx !== 'none') {
+                    const ctx = soundEngine.getContext();
+                    soundEngine.playBuiltInSfx(nextSfx, activeSlide.sceneSfxVolume ?? 0.55, ctx, ctx.destination, ctx.currentTime);
+                  }
+                }}
+                title="مؤثر صوتي يشتغل عند بداية هذه الشريحة"
+                className="bg-transparent text-[10.5px] font-semibold text-[var(--ptxt)] focus:outline-none cursor-pointer"
+              >
+                <option value="none">مؤثر دخول الشريحة: بدون</option>
+                {BUILTIN_SFX_OPTIONS.filter((o) => o.id !== 'none').map((sfx) => (
+                  <option key={sfx.id} value={sfx.id}>
+                    {sfx.label}
+                  </option>
+                ))}
+              </select>
+            </div>
             {!activeSlide.imageDataUrl && (
               <>
                 <button

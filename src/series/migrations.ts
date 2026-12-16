@@ -16,7 +16,7 @@ import {
   SeriesStylePreset,
   ThumbnailConcept,
 } from '../types/series';
-import { PresetId, SlideTransitionStyle, isValidStudioFontFamily } from '../types/quiz';
+import { BuiltInSfxId, PresetId, SlideTransitionStyle, isValidStudioFontFamily } from '../types/quiz';
 
 export const DEFAULT_BRAND_PRESET: BrandPreset = {
   id: 'brand-quizpro-emerald',
@@ -46,7 +46,7 @@ export const DEFAULT_BRAND_PRESET: BrandPreset = {
     tone: 'احترافي مشوق',
   },
   music: {
-    builtinId: 'calmPulse',
+    builtinId: 'bgCinematicAmbient',
     volume: 0.25,
   },
   intro: {
@@ -358,11 +358,21 @@ export function migrateSceneSchema(raw: unknown, fallbackIndex = 0): Scene {
     onScreenText: onScreenTextRaw.slice(0, 6),
     visualPrompt: safeString(src.visualPrompt, '').trim(),
     visualAssetUrl: typeof src.visualAssetUrl === 'string' ? src.visualAssetUrl : undefined,
+    videoAssetUrl: typeof src.videoAssetUrl === 'string' ? src.videoAssetUrl : undefined,
     visualType: VALID_VISUAL_TYPES.has(visualTypeRaw) ? visualTypeRaw : 'svg',
     duration: clampFloat(src.duration, 2, 180, 8),
     transition: VALID_TRANSITIONS.has(transitionRaw) ? transitionRaw : 'fade',
     animation: VALID_ANIMATIONS.has(animRaw) ? animRaw : 'zoomIn',
     mood: VALID_MOODS.has(moodRaw) ? moodRaw : 'curious',
+    sfxId: typeof src.sfxId === 'string' ? (src.sfxId as BuiltInSfxId) : undefined,
+    sfxVolume:
+      typeof src.sfxVolume === 'number' ? clampFloat(src.sfxVolume, 0, 1, 0.55) : undefined,
+    customVoiceoverDataUrl:
+      typeof src.customVoiceoverDataUrl === 'string' ? src.customVoiceoverDataUrl : undefined,
+    customVoiceoverDuration:
+      typeof src.customVoiceoverDuration === 'number' && src.customVoiceoverDuration > 0
+        ? src.customVoiceoverDuration
+        : undefined,
     factCheck: fcSrc
       ? {
           status: VALID_FACT_STATUSES.has(fcStatusRaw as FactCheckStatus)

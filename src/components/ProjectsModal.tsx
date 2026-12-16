@@ -334,8 +334,9 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
       const fileName = `shorts-studio-backup-${Date.now()}.json`;
       const res = await saveOrDownloadBlob(blob, fileName, 'application/json');
       if (res.ok) {
+        const seriesPart = bundle.series?.length ? ` و ${bundle.series.length} سلسلة` : '';
         setBackupNotice(
-          `تم حفظ نسخة احتياطية شاملة (${bundle.projects.length} مشاريع و ${bundle.customPresets.length} ستايل).`
+          `تم حفظ نسخة احتياطية شاملة (${bundle.projects.length} مشاريع و ${bundle.customPresets.length} ستايل${seriesPart}).`
         );
       } else {
         setBackupNotice('تعذر حفظ النسخة الاحتياطية على الجهاز.');
@@ -358,8 +359,10 @@ export const ProjectsModal: React.FC<ProjectsModalProps> = ({
       const nextList = await listProjectsFromStore();
       setProjects(nextList);
       onSelectProject(restored.activeProject);
+      const seriesPart =
+        restored.restoredSeriesCount > 0 ? ` و ${restored.restoredSeriesCount} سلسلة` : '';
       setBackupNotice(
-        `تمت استعادة ${restored.restoredProjectsCount} مشروع و ${restored.restoredPresetsCount} ستايل بنجاح.`
+        `تمت استعادة ${restored.restoredProjectsCount} مشروع و ${restored.restoredPresetsCount} ستايل${seriesPart} بنجاح.`
       );
     } catch (err) {
       setBackupNotice(err instanceof Error ? err.message : 'تعذر قراءة ملف النسخة الاحتياطية.');

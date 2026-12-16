@@ -1410,8 +1410,11 @@ async function encodeWithWebCodecsPlan(
           if (renderFrameOverride) {
             renderFrameOverride(outputCtx, frameTime);
           } else {
-            if (sTemplate.backgroundType === 'video' && sTemplate.customBgVideoDataUrl) {
-              await seekTemplateBgVideoForExportFrame(frameTime, sTemplate);
+            if (
+              (sTemplate.backgroundType === 'video' && sTemplate.customBgVideoDataUrl) ||
+              sSlides.some((sl) => Boolean(sl.slideBgVideoDataUrl))
+            ) {
+              await seekTemplateBgVideoForExportFrame(frameTime, sTemplate, sSlides, timing, sAudio);
             }
             if (sTemplate.aiPresenter?.enabled && sTemplate.aiPresenter?.mediaKey) {
               await seekAiPresenterVideoForExportFrame(frameTime, sSlides, sTemplate, timing, sAudio);

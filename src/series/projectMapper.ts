@@ -1,6 +1,8 @@
 import {
+  BuiltInBgMusicId,
   DEFAULT_TEMPLATE,
   DEFAULT_TIMING,
+  ProjectWorkspaceType,
   QuestionSlide,
   QuizCategory,
   QuizProject,
@@ -11,7 +13,46 @@ import {
   createDefaultProject,
   isNarrativeSlideType,
 } from '../types/quiz';
-import { BrandPreset, Episode, Scene, Series, SeriesFormat } from '../types/series';
+import { BrandPreset, Episode, Scene, Series, SeriesFormat, SeriesStylePreset } from '../types/series';
+
+const VALID_BG_MUSIC_IDS = new Set<BuiltInBgMusicId>([
+  'none',
+  'bgQuizPulse',
+  'bgUpbeatArcade',
+  'bgMysteryTension',
+  'bgLoFiChill',
+  'bgCinematicAmbient',
+  'bgIslamicCalm',
+  'bgEpicTrailer',
+  'bgSportsStadium',
+  'bgDarkDetective',
+  'bgWarmAcoustic',
+  'bgCyberSynth',
+  'bgQuizGoldShow',
+  'bgFastTikTok',
+  'bgDocumentaryKeys',
+]);
+
+export function resolveSeriesBgMusicPresetId(
+  rawId: string | undefined,
+  stylePreset?: SeriesStylePreset
+): BuiltInBgMusicId {
+  const trimmed = (rawId || '').trim();
+  if (VALID_BG_MUSIC_IDS.has(trimmed as BuiltInBgMusicId)) {
+    return trimmed as BuiltInBgMusicId;
+  }
+  if (trimmed === 'calmPulse' || !trimmed) {
+    if (stylePreset === 'quizChallenge') return 'bgQuizPulse';
+    if (stylePreset === 'documentary' || stylePreset === 'mythBuster') return 'bgDocumentaryKeys';
+    if (stylePreset === 'fastFacts') return 'bgUpbeatArcade';
+    return 'bgCinematicAmbient';
+  }
+  return stylePreset === 'quizChallenge' ? 'bgQuizPulse' : 'bgLoFiChill';
+}
+
+export function resolveSeriesWorkspaceType(series: Pick<Series, 'stylePreset'>): ProjectWorkspaceType {
+  return series.stylePreset === 'quizChallenge' ? 'quiz4' : 'narrative';
+}
 
 export function brandPresetToTemplatePatch(
   brand: BrandPreset,
@@ -109,6 +150,21 @@ export function mapSceneToQuizSlide(
       imageDataUrl: scene.visualAssetUrl || existingSlide?.imageDataUrl,
       imageName: scene.visualAssetUrl ? `scene-${sceneIndex + 1}` : existingSlide?.imageName,
       imagePlacement: scene.visualAssetUrl || existingSlide?.imageDataUrl ? 'aboveBox' : undefined,
+      slideBgVideoDataUrl: scene.videoAssetUrl || existingSlide?.slideBgVideoDataUrl,
+      slideBgVideoName: scene.videoAssetUrl ? `scene-video-${sceneIndex + 1}` : existingSlide?.slideBgVideoName,
+      sceneSfxId: scene.sfxId ?? existingSlide?.sceneSfxId,
+      sceneSfxVolume: scene.sfxVolume ?? existingSlide?.sceneSfxVolume,
+      voiceover:
+        scene.customVoiceoverDataUrl && !existingSlide?.voiceover?.question?.dataUrl
+          ? {
+              ...existingSlide?.voiceover,
+              question: {
+                fileName: `scene-${sceneIndex + 1}.webm`,
+                dataUrl: scene.customVoiceoverDataUrl,
+                duration: scene.customVoiceoverDuration || 3,
+              },
+            }
+          : existingSlide?.voiceover,
       options: quizOpts,
       correctIndex: scene.quizCorrectIndex ?? 0,
       explanationText:
@@ -149,6 +205,21 @@ export function mapSceneToQuizSlide(
     imageDataUrl: scene.visualAssetUrl || existingSlide?.imageDataUrl,
     imageName: scene.visualAssetUrl ? `scene-${sceneIndex + 1}` : existingSlide?.imageName,
     imagePlacement: scene.visualAssetUrl || existingSlide?.imageDataUrl ? 'aboveBox' : undefined,
+    slideBgVideoDataUrl: scene.videoAssetUrl || existingSlide?.slideBgVideoDataUrl,
+    slideBgVideoName: scene.videoAssetUrl ? `scene-video-${sceneIndex + 1}` : existingSlide?.slideBgVideoName,
+    sceneSfxId: scene.sfxId ?? existingSlide?.sceneSfxId,
+    sceneSfxVolume: scene.sfxVolume ?? existingSlide?.sceneSfxVolume,
+    voiceover:
+      scene.customVoiceoverDataUrl && !existingSlide?.voiceover?.question?.dataUrl
+        ? {
+            ...existingSlide?.voiceover,
+            question: {
+              fileName: `scene-${sceneIndex + 1}.webm`,
+              dataUrl: scene.customVoiceoverDataUrl,
+              duration: scene.customVoiceoverDuration || 3,
+            },
+          }
+        : existingSlide?.voiceover,
     options: narrativeBullets,
     correctIndex: 0,
     explanationText:
@@ -199,10 +270,30 @@ export function mapEpisodeToQuizProject(
     template.introHookText = episode.hook.trim().slice(0, 90);
   }
 
-  const audio = existingProject?.audio ? cloneAudioSettings(existingProject.audio) : base.audio;
-  if (series.brandPreset.music.volume >= 0) {
+  const audio = existingProject?.audio ? cloneAudioSettings(existingProject.audio) : cloneAudioSettings(base.audio);
+  if (!existingProject) {
+    const resolvedBgId = resolveSeriesBgMusicPresetId(
+      series.brandPreset.music.builtinId,
+      series.stylePreset
+    );
     audio.bgMusic = {
       ...audio.bgMusic,
+      sourceType: 'builtin',
+      builtinId: 'none',
+      bgPresetId: resolvedBgId,
+      volume:
+        series.brandPreset.music.volume >= 0
+          ? series.brandPreset.music.volume
+          : audio.bgMusic.volume,
+    };
+  } else if (series.brandPreset.music.volume >= 0 && !audio.bgMusic.bgPresetId) {
+    audio.bgMusic = {
+      ...audio.bgMusic,
+      sourceType: audio.bgMusic.sourceType || 'builtin',
+      bgPresetId: resolveSeriesBgMusicPresetId(
+        series.brandPreset.music.builtinId,
+        series.stylePreset
+      ),
       volume: series.brandPreset.music.volume,
     };
   }
@@ -227,8 +318,13 @@ export function mapEpisodeToQuizProject(
     ...base,
     id: projectId,
     name: `${series.name} — ${episode.title}`.slice(0, 110),
+    workspaceType: existingProject?.workspaceType || resolveSeriesWorkspaceType(series),
     schemaVersion: base.schemaVersion || 9,
-    preferredAiVoice: episode.narration.voice || series.brandPreset.narrator.voice || 'Kore',
+    preferredAiVoice:
+      existingProject?.preferredAiVoice ||
+      episode.narration.voice ||
+      series.brandPreset.narrator.voice ||
+      'Kore',
     slides,
     template,
     timing: existingProject?.timing
@@ -255,6 +351,11 @@ export function syncEpisodeFromQuizProject(episode: Episode, project: QuizProjec
     return {
       ...scene,
       visualAssetUrl: slide.imageDataUrl || scene.visualAssetUrl,
+      videoAssetUrl: slide.slideBgVideoDataUrl || scene.videoAssetUrl,
+      sfxId: slide.sceneSfxId ?? scene.sfxId,
+      sfxVolume: slide.sceneSfxVolume ?? scene.sfxVolume,
+      customVoiceoverDataUrl: slide.voiceover?.question?.dataUrl || scene.customVoiceoverDataUrl,
+      customVoiceoverDuration: slide.voiceover?.question?.duration || scene.customVoiceoverDuration,
       narration: slide.spokenQuestion?.trim() || scene.narration,
       onScreenText: cleanedOnScreen,
       duration: isNarr && slide.sceneDurationSec ? slide.sceneDurationSec : scene.duration,

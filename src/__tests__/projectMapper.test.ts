@@ -3,6 +3,8 @@ import {
   brandPresetToTemplatePatch,
   mapEpisodeToQuizProject,
   mapSceneToQuizSlide,
+  resolveSeriesBgMusicPresetId,
+  resolveSeriesWorkspaceType,
   syncEpisodeFromQuizProject,
 } from '../series/projectMapper';
 import { DEFAULT_BRAND_PRESET, migrateSeriesSchema } from '../series/migrations';
@@ -127,5 +129,63 @@ describe('series-to-QuizProject mapper', () => {
     expect(slide.question).toBe('أعجوبة غرناطة');
     expect(slide.options).toEqual(['هندسة مائية بدون مضخات', '', '', '']);
     expect(slide.sceneDurationSec).toBe(9);
+
+    const mappedProject = mapEpisodeToQuizProject(ep, storySeries);
+    expect(mappedProject.workspaceType).toBe('narrative');
+    expect(mappedProject.audio.bgMusic.sourceType).toBe('builtin');
+    expect(mappedProject.audio.bgMusic.bgPresetId).toBe('bgCinematicAmbient');
+  });
+
+  it('resolves legacy and explicit series background music presets and workspace types', () => {
+    expect(resolveSeriesBgMusicPresetId('calmPulse', 'quizChallenge')).toBe('bgQuizPulse');
+    expect(resolveSeriesBgMusicPresetId('calmPulse', 'documentary')).toBe('bgDocumentaryKeys');
+    expect(resolveSeriesBgMusicPresetId('calmPulse', 'fastFacts')).toBe('bgUpbeatArcade');
+    expect(resolveSeriesBgMusicPresetId('bgIslamicCalm', 'storytelling')).toBe('bgIslamicCalm');
+    expect(resolveSeriesBgMusicPresetId('none', 'quizChallenge')).toBe('none');
+    expect(resolveSeriesBgMusicPresetId('unknownLegacyId', 'storytelling')).toBe('bgLoFiChill');
+
+    expect(resolveSeriesWorkspaceType({ stylePreset: 'quizChallenge' })).toBe('quiz4');
+    expect(resolveSeriesWorkspaceType({ stylePreset: 'storytelling' })).toBe('narrative');
+
+    const ep = sampleSeries.episodes[0];
+    const customMusicSeries = {
+      ...sampleSeries,
+      brandPreset: {
+        ...sampleSeries.brandPreset,
+        music: { builtinId: 'bgEpicTrailer', volume: 0.42 },
+      },
+    };
+    const mapped = mapEpisodeToQuizProject(ep, customMusicSeries);
+    expect(mapped.workspaceType).toBe('quiz4');
+    expect(mapped.audio.bgMusic.sourceType).toBe('builtin');
+    expect(mapped.audio.bgMusic.builtinId).toBe('none');
+    expect(mapped.audio.bgMusic.bgPresetId).toBe('bgEpicTrailer');
+    expect(mapped.audio.bgMusic.volume).toBeCloseTo(0.42);
+  });
+
+  it('maps and syncs per-scene SFX, B-roll video, and custom voiceover clips bidirectionally', () => {
+    const ep = sampleSeries.episodes[0];
+    const sceneWithExtras = {
+      ...ep.scenes[0],
+      sfxId: 'impactBoom' as const,
+      sfxVolume: 0.7,
+      videoAssetUrl: 'data:video/mp4;base64,VIDDATA',
+      customVoiceoverDataUrl: 'data:audio/webm;base64,AUDDATA',
+      customVoiceoverDuration: 4.5,
+    };
+    const epWithExtras = { ...ep, scenes: [sceneWithExtras] };
+    const mapped = mapEpisodeToQuizProject(epWithExtras, sampleSeries);
+
+    expect(mapped.slides[0].sceneSfxId).toBe('impactBoom');
+    expect(mapped.slides[0].sceneSfxVolume).toBeCloseTo(0.7);
+    expect(mapped.slides[0].slideBgVideoDataUrl).toBe('data:video/mp4;base64,VIDDATA');
+    expect(mapped.slides[0].voiceover?.question?.dataUrl).toBe('data:audio/webm;base64,AUDDATA');
+    expect(mapped.slides[0].voiceover?.question?.duration).toBeCloseTo(4.5);
+
+    mapped.slides[0].sceneSfxId = 'whoosh';
+    const synced = syncEpisodeFromQuizProject(epWithExtras, mapped);
+    expect(synced.scenes[0].sfxId).toBe('whoosh');
+    expect(synced.scenes[0].videoAssetUrl).toBe('data:video/mp4;base64,VIDDATA');
+    expect(synced.scenes[0].customVoiceoverDataUrl).toBe('data:audio/webm;base64,AUDDATA');
   });
 });

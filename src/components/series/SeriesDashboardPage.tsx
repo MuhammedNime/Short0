@@ -5,6 +5,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
   FileText,
   Film,
   Image as ImageIcon,
@@ -13,11 +14,15 @@ import {
   Loader2,
   Palette,
   Plus,
+  Redo2,
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Undo2,
+  Upload,
+  Volume2,
   Wand2,
 } from 'lucide-react';
 import {
@@ -29,14 +34,24 @@ import {
   SceneMood,
   Series,
 } from '../../types/series';
-import { QuizProject, SlideTransitionStyle } from '../../types/quiz';
+import {
+  BuiltInSfxId,
+  QuizProject,
+  SlideAudioClip,
+  SlideTransitionStyle,
+} from '../../types/quiz';
 import {
   loadSeriesByIdFromStore,
   saveSeriesBrandPreset,
   saveSeriesToStore,
 } from '../../storage/seriesStore';
 import { migrateEpisodeSchema, migrateSceneSchema } from '../../series/migrations';
-import { loadProjectById, saveProjectToStore } from '../../storage/projectStore';
+import {
+  loadProjectById,
+  loadProjectByIdReadOnly,
+  readFileAsDataUrl,
+  saveProjectToStore,
+} from '../../storage/projectStore';
 import {
   appendEpisodesRequest,
   fetchSeriesFromServer,
@@ -57,6 +72,12 @@ import {
   mapEpisodeToQuizProject,
 } from '../../series/projectMapper';
 import {
+  countMissingVoiceoverSlides,
+  hydrateQuizProjectVoiceover,
+  syncEpisodeToStudioProject,
+  syncSeriesReadyEpisodesToStudioProjects,
+} from '../../series/episodeAudioHydrator';
+import {
   YouTubeChannelInfo,
   YouTubePlaylistItem,
   YouTubePrivacyStatus,
@@ -73,6 +94,10 @@ import { BatchSeriesExportModal } from './BatchSeriesExportModal';
 import { saveOrDownloadBlob } from '../../utils/nativeDownload';
 import { generateProjectSrt } from '../../utils/subtitleExport';
 import { triggerHaptic } from '../../utils/haptics';
+import { useHistoryStack } from '../../utils/useHistoryState';
+import { BUILTIN_SFX_OPTIONS, soundEngine } from '../../audio/soundEngine';
+import { exportCustomThumbnailBlob } from '../../canvas/thumbnailRenderer';
+import { MicRecordButton } from '../MicRecordButton';
 import {
   SCENE_ANIMATION_OPTIONS,
   SCENE_MOOD_OPTIONS,
@@ -114,8 +139,22 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
   const [regenBusySceneId, setRegenBusySceneId] = useState<string | null>(null);
   const [sceneNoteMap, setSceneNoteMap] = useState<Record<string, string>>({});
   const [assetsBusyEpisodeId, setAssetsBusyEpisodeId] = useState<string | null>(null);
+  const [voiceBusyEpisodeId, setVoiceBusyEpisodeId] = useState<string | null>(null);
+  const [voiceStatusLabel, setVoiceStatusLabel] = useState<string | null>(null);
+  const [batchPrepProgress, setBatchPrepProgress] = useState<{
+    done: number;
+    total: number;
+    label: string;
+  } | null>(null);
+  const batchPrepAbortRef = useRef<AbortController | null>(null);
+  const [thumbRenderBusy, setThumbRenderBusy] = useState(false);
+  const [linkedProjectsById, setLinkedProjectsById] = useState<Record<string, QuizProject>>({});
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const seriesHistory = useHistoryStack<Series>(30, 900);
+  const seriesRef = useRef<Series | null>(null);
+  seriesRef.current = series;
 
   // Open-ended continuation batch state
   const [showAppendPanel, setShowAppendPanel] = useState(false);
@@ -262,24 +301,111 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
     };
   }, [activeJobId, seriesStatus]);
 
-  const persistSeriesUpdate = useCallback(async (next: Series) => {
-    const stamped: Series = { ...next, updatedAt: Date.now() };
-    setSeries(stamped);
-    await saveSeriesToStore(stamped);
-    if (cloudVerifiedRef.current) {
-      void pushSeriesToCloud(stamped).catch(() => {});
-    }
-  }, []);
+  const persistSeriesUpdate = useCallback(
+    async (
+      next: Series,
+      options?: { skipHistory?: boolean; historyGroupKey?: string }
+    ) => {
+      if (!options?.skipHistory && seriesRef.current) {
+        seriesHistory.recordSnapshot(seriesRef.current, options?.historyGroupKey);
+      }
+      const stamped: Series = { ...next, updatedAt: Date.now() };
+      setSeries(stamped);
+      await saveSeriesToStore(stamped);
+      if (cloudVerifiedRef.current) {
+        void pushSeriesToCloud(stamped).catch(() => {});
+      }
+    },
+    [seriesHistory]
+  );
+
+  const handleSeriesUndo = useCallback(() => {
+    if (!seriesRef.current) return;
+    triggerHaptic('selection');
+    seriesHistory.stepUndo(seriesRef.current, (prevSeries) => {
+      void persistSeriesUpdate(prevSeries, { skipHistory: true });
+    });
+  }, [persistSeriesUpdate, seriesHistory]);
+
+  const handleSeriesRedo = useCallback(() => {
+    if (!seriesRef.current) return;
+    triggerHaptic('selection');
+    seriesHistory.stepRedo(seriesRef.current, (nextSeries) => {
+      void persistSeriesUpdate(nextSeries, { skipHistory: true });
+    });
+  }, [persistSeriesUpdate, seriesHistory]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'z' && !e.shiftKey) {
+        if (seriesHistory.canUndo) {
+          e.preventDefault();
+          handleSeriesUndo();
+        }
+      } else if ((key === 'z' && e.shiftKey) || key === 'y') {
+        if (seriesHistory.canRedo) {
+          e.preventDefault();
+          handleSeriesRedo();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleSeriesRedo, handleSeriesUndo, seriesHistory.canRedo, seriesHistory.canUndo]);
 
   const activeEpisode: Episode | undefined = useMemo(() => {
     if (!series || series.episodes.length === 0) return undefined;
     return series.episodes[activeEpisodeIndex] || series.episodes[0];
   }, [series, activeEpisodeIndex]);
 
+  // Automatically sync ready episodes to Studio Projects and cache linked projects (including saved voiceover & edits)
+  useEffect(() => {
+    if (!series) return;
+    let active = true;
+
+    const syncProjects = async () => {
+      try {
+        const res = await syncSeriesReadyEpisodesToStudioProjects(series);
+        if (!active) return;
+        if (res.series !== series) {
+          setSeries(res.series);
+        }
+
+        const loadedEntries: Record<string, QuizProject> = {};
+        for (const ep of res.series.episodes) {
+          if (ep.scenes.length === 0) continue;
+          const projId = ep.projectRef || `series-ep-${ep.id}`;
+          const loaded = await loadProjectByIdReadOnly(projId);
+          if (loaded) {
+            loadedEntries[projId] = loaded;
+          }
+        }
+        if (active && Object.keys(loadedEntries).length > 0) {
+          setLinkedProjectsById((prev) => ({ ...prev, ...loadedEntries }));
+        }
+      } catch {
+        // ignore background sync errors
+      }
+    };
+
+    void syncProjects();
+    return () => {
+      active = false;
+    };
+  }, [series]);
+
   const mappedActiveProject: QuizProject | null = useMemo(() => {
     if (!series || !activeEpisode) return null;
-    return mapEpisodeToQuizProject(activeEpisode, series);
-  }, [series, activeEpisode]);
+    const candidateId = activeEpisode.projectRef || `series-ep-${activeEpisode.id}`;
+    const existing = linkedProjectsById[candidateId];
+    return mapEpisodeToQuizProject(activeEpisode, series, existing);
+  }, [series, activeEpisode, linkedProjectsById]);
 
   const updateEpisode = useCallback(
     (episodeId: string, updater: (ep: Episode) => Episode) => {
@@ -287,23 +413,32 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
       const nextEpisodes = series.episodes.map((ep) =>
         ep.id === episodeId ? { ...updater(ep), updatedAt: Date.now() } : ep
       );
-      void persistSeriesUpdate({ ...series, episodes: nextEpisodes });
+      void persistSeriesUpdate(
+        { ...series, episodes: nextEpisodes },
+        { historyGroupKey: `ep-${episodeId}` }
+      );
     },
     [series, persistSeriesUpdate]
   );
 
   const updateScene = useCallback(
     (episodeId: string, sceneId: string, updater: (sc: Scene) => Scene) => {
-      updateEpisode(episodeId, (ep) => {
+      if (!series) return;
+      const nextEpisodes = series.episodes.map((ep) => {
+        if (ep.id !== episodeId) return ep;
         const scenes = ep.scenes.map((sc) => (sc.id === sceneId ? updater(sc) : sc));
         const totalDur = Math.max(
           10,
           Math.round(scenes.reduce((acc, sc) => acc + (Number(sc.duration) || 6), 0))
         );
-        return { ...ep, scenes, duration: totalDur };
+        return { ...ep, scenes, duration: totalDur, updatedAt: Date.now() };
       });
+      void persistSeriesUpdate(
+        { ...series, episodes: nextEpisodes },
+        { historyGroupKey: `sc-${sceneId}` }
+      );
     },
-    [updateEpisode]
+    [series, persistSeriesUpdate]
   );
 
   const handleApplyUnifiedBrand = async (nextBrand: BrandPreset) => {
@@ -391,6 +526,275 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
     }
   };
 
+  const handleGenerateEpisodeVoiceover = async (episode: Episode) => {
+    if (!series || voiceBusyEpisodeId) return;
+    triggerHaptic('medium');
+    setVoiceBusyEpisodeId(episode.id);
+    setVoiceStatusLabel('جارٍ توليد التعليق الصوتي للمشاهد...');
+    setStatusNotice(null);
+    try {
+      const mapped = await syncEpisodeToStudioProject(episode, series, { setAsActive: false });
+      const res = await hydrateQuizProjectVoiceover(mapped, {
+        voiceName: mapped.preferredAiVoice || series.brandPreset.narrator.voice,
+        languageName: series.language === 'en' ? 'English' : 'Modern Standard Arabic',
+        persist: true,
+        onProgress: (_done, _total, label) => setVoiceStatusLabel(label),
+      });
+      setLinkedProjectsById((prev) => ({
+        ...prev,
+        [res.project.id]: res.project,
+      }));
+      if (episode.projectRef !== res.project.id) {
+        updateEpisode(episode.id, (ep) => ({ ...ep, projectRef: res.project.id }));
+      }
+      if (res.generatedCount > 0) {
+        setStatusNotice(
+          `تم توليد وحفظ التعليق الصوتي لـ ${res.generatedCount} مشاهد في الحلقة ✓${
+            res.warning ? ` (${res.warning})` : ''
+          }`
+        );
+      } else if (res.warning) {
+        setStatusNotice(`تعذر توليد الصوت: ${res.warning}`);
+      } else {
+        setStatusNotice('جميع مشاهد هذه الحلقة تمتلك تعليقاً صوتياً بالفعل ✓');
+      }
+    } catch (err) {
+      setStatusNotice(err instanceof Error ? err.message : 'تعذر توليد التعليق الصوتي.');
+    } finally {
+      setVoiceBusyEpisodeId(null);
+      setVoiceStatusLabel(null);
+    }
+  };
+
+  const handlePrepareAllEpisodesMedia = async () => {
+    if (!series || batchPrepProgress) return;
+    const readyEps = series.episodes.filter(
+      (ep) => ep.scenes.length > 0 && ep.status !== 'queued' && ep.status !== 'failed'
+    );
+    if (readyEps.length === 0) {
+      setStatusNotice('لا توجد حلقات جاهزة للتجهيز بعد.');
+      return;
+    }
+
+    const controller = new AbortController();
+    batchPrepAbortRef.current = controller;
+    triggerHaptic('medium');
+    setStatusNotice(null);
+
+    let workingSeries = series;
+    let totalAssets = 0;
+    let totalVoiceClips = 0;
+
+    try {
+      for (let i = 0; i < readyEps.length; i++) {
+        if (controller.signal.aborted) break;
+        const targetEp = workingSeries.episodes.find((e) => e.id === readyEps[i].id) || readyEps[i];
+        setBatchPrepProgress({
+          done: i,
+          total: readyEps.length,
+          label: `تجهيز صور الحلقة ${targetEp.index + 1} من ${readyEps.length}...`,
+        });
+
+        try {
+          const assetsRes = await generateMissingEpisodeAssetsRequest(workingSeries, targetEp.id);
+          workingSeries = assetsRes.series;
+          totalAssets += assetsRes.generatedCount;
+          if (assetsRes.generatedCount > 0) {
+            await persistSeriesUpdate(workingSeries, { skipHistory: true });
+          }
+        } catch {
+          // continue cleanly to voiceover hydration
+        }
+
+        if (controller.signal.aborted) break;
+
+        const refreshedEp =
+          workingSeries.episodes.find((e) => e.id === targetEp.id) || targetEp;
+        setBatchPrepProgress({
+          done: i,
+          total: readyEps.length,
+          label: `تجهيز التعليق الصوتي للحلقة ${refreshedEp.index + 1} من ${readyEps.length}...`,
+        });
+
+        try {
+          const mapped = await syncEpisodeToStudioProject(refreshedEp, workingSeries, {
+            setAsActive: false,
+          });
+          const res = await hydrateQuizProjectVoiceover(mapped, {
+            voiceName: mapped.preferredAiVoice || workingSeries.brandPreset.narrator.voice,
+            languageName: workingSeries.language === 'en' ? 'English' : 'Modern Standard Arabic',
+            persist: true,
+            signal: controller.signal,
+            onProgress: (_d, _t, label) => {
+              setBatchPrepProgress({
+                done: i,
+                total: readyEps.length,
+                label: `الحلقة ${refreshedEp.index + 1}: ${label}`,
+              });
+            },
+          });
+          totalVoiceClips += res.generatedCount;
+          setLinkedProjectsById((prev) => ({
+            ...prev,
+            [res.project.id]: res.project,
+          }));
+          if (refreshedEp.projectRef !== res.project.id) {
+            workingSeries = {
+              ...workingSeries,
+              episodes: workingSeries.episodes.map((e) =>
+                e.id === refreshedEp.id ? { ...e, projectRef: res.project.id } : e
+              ),
+              updatedAt: Date.now(),
+            };
+            await persistSeriesUpdate(workingSeries, { skipHistory: true });
+          }
+        } catch {
+          // keep progressing through remaining episodes
+        }
+      }
+
+      if (controller.signal.aborted) {
+        setStatusNotice('تم إيقاف التجهيز الدُفعي مع حفظ الحلقات المنجزة ✓');
+      } else {
+        setStatusNotice(
+          `اكتمل تجهيز السلسلة: +${totalAssets} أصل بصري و +${totalVoiceClips} مقطع صوتي عبر ${readyEps.length} حلقات ✓`
+        );
+      }
+    } finally {
+      batchPrepAbortRef.current = null;
+      setBatchPrepProgress(null);
+    }
+  };
+
+  const handleAttachSceneCustomVoiceover = async (
+    episode: Episode,
+    sceneIndex: number,
+    clip: SlideAudioClip
+  ) => {
+    if (!series) return;
+    const sc = episode.scenes[sceneIndex];
+    if (!sc) return;
+
+    updateScene(episode.id, sc.id, (prev) => ({
+      ...prev,
+      customVoiceoverDataUrl: clip.dataUrl,
+      customVoiceoverDuration: clip.duration,
+      duration: Math.max(prev.duration, Math.ceil(clip.duration + 0.8)),
+    }));
+
+    const mapped = await syncEpisodeToStudioProject(episode, series, { setAsActive: false });
+    const nextSlides = mapped.slides.map((sl, idx) =>
+      idx === sceneIndex
+        ? {
+            ...sl,
+            voiceover: {
+              ...sl.voiceover,
+              question: clip,
+            },
+          }
+        : sl
+    );
+    const updatedProj: QuizProject = {
+      ...mapped,
+      slides: nextSlides,
+      timing: { ...mapped.timing, autoSyncWithAudio: true },
+      updatedAt: Date.now(),
+    };
+    await saveProjectToStore(updatedProj, { setAsActive: false });
+    setLinkedProjectsById((prev) => ({ ...prev, [updatedProj.id]: updatedProj }));
+    setStatusNotice(`تم حفظ التعليق الصوتي للمشهد ${sceneIndex + 1} ✓`);
+  };
+
+  const handleUploadSceneMedia = async (
+    episode: Episode,
+    sceneId: string,
+    file: File,
+    kind: 'image' | 'video' | 'audio'
+  ) => {
+    const dataUrl = await readFileAsDataUrl(file);
+    if (kind === 'audio') {
+      const dur = await soundEngine.getAudioDuration(dataUrl);
+      const idx = episode.scenes.findIndex((s) => s.id === sceneId);
+      if (idx >= 0) {
+        await handleAttachSceneCustomVoiceover(episode, idx, {
+          fileName: file.name,
+          dataUrl,
+          duration: dur > 0.15 ? dur : 3,
+        });
+      }
+      return;
+    }
+
+    if (kind === 'video') {
+      updateScene(episode.id, sceneId, (sc) => ({
+        ...sc,
+        videoAssetUrl: dataUrl,
+      }));
+      setStatusNotice('تم إرفاق مقطع فيديو خلفية (B-Roll) للمشهد ✓');
+      return;
+    }
+
+    updateScene(episode.id, sceneId, (sc) => ({
+      ...sc,
+      visualAssetUrl: dataUrl,
+      visualType: 'aiImage',
+    }));
+    setStatusNotice('تم تحديث صورة المشهد بنجاح ✓');
+  };
+
+  const handleGenerateRealThumbnail = async (downloadPng = false) => {
+    if (!series || !activeEpisode || !mappedActiveProject || thumbRenderBusy) return;
+    setThumbRenderBusy(true);
+    triggerHaptic('medium');
+    try {
+      const concept = activeEpisode.thumbnail;
+      const firstSlide = mappedActiveProject.slides[0];
+      const thumbCfg = {
+        aspectRatio: (series.format === '16:9' ? '16:9' : '9:16') as '16:9' | '9:16',
+        headline: concept.visibleText || activeEpisode.title,
+        subline: activeEpisode.hook || series.name,
+        badgeText: series.brandPreset.lowerThirdStyle.channelName || series.name,
+        badgeBgColor: concept.accentColor || series.brandPreset.primaryColors.accent || '#F59E0B',
+        headlineColor: '#FFFFFF',
+        includeSlideImage: Boolean(firstSlide?.imageDataUrl),
+        blurSlideImage: false,
+        layoutStyle: 'classic' as const,
+        stickerId: 'fireStreak' as const,
+      };
+      const thumbResult = await exportCustomThumbnailBlob(
+        mappedActiveProject.template,
+        firstSlide,
+        thumbCfg,
+        'image/png'
+      );
+      if (!thumbResult) {
+        setStatusNotice('تعذر رسم صورة الغلاف لهذه الحلقة.');
+        return;
+      }
+      updateEpisode(activeEpisode.id, (ep) => ({
+        ...ep,
+        thumbnail: { ...ep.thumbnail, previewImageUrl: thumbResult.dataUrl },
+        thumbnailConcepts: ep.thumbnailConcepts.map((tc) =>
+          tc.id === ep.thumbnail.id ? { ...tc, previewImageUrl: thumbResult.dataUrl } : tc
+        ),
+      }));
+      if (downloadPng) {
+        await saveOrDownloadBlob(
+          thumbResult.blob,
+          `${series.id}-ep${activeEpisode.index + 1}-thumb.png`,
+          'image/png'
+        );
+        setStatusNotice('تم توليد وتحميل الغلاف PNG بنجاح ✓');
+      } else {
+        setStatusNotice('تم توليد ومعاينة الغلاف الفعلي للحلقة ✓');
+      }
+    } catch {
+      setStatusNotice('تعذر رسم صورة الغلاف لهذه الحلقة.');
+    } finally {
+      setThumbRenderBusy(false);
+    }
+  };
+
   const handleOpenInAdvancedStudio = async (episode?: Episode) => {
     if (!series) return;
     triggerHaptic('medium');
@@ -399,8 +803,13 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
       return;
     }
     const existing = episode.projectRef ? await loadProjectById(episode.projectRef) : null;
-    const mapped = mapEpisodeToQuizProject(episode, series, existing || undefined);
-    await saveProjectToStore(mapped);
+    const mapped = mapEpisodeToQuizProject(
+      episode,
+      series,
+      existing || linkedProjectsById[episode.projectRef || `series-ep-${episode.id}`]
+    );
+    await saveProjectToStore(mapped, { setAsActive: true });
+    setLinkedProjectsById((prev) => ({ ...prev, [mapped.id]: mapped }));
 
     if (episode.projectRef !== mapped.id) {
       updateEpisode(episode.id, (ep) => ({ ...ep, projectRef: mapped.id }));
@@ -675,8 +1084,57 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
             </div>
           </div>
 
-          {/* Zone 2/3: Brand Identity, Batch Export, Open in Full Studio */}
+          {/* Zone 2/3: Undo/Redo + Prepare All + Open in Full Studio + Brand & Music + Batch Export */}
           <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center rounded-xl border border-[var(--pline)] bg-[var(--surface)] overflow-hidden">
+              <button
+                type="button"
+                onClick={handleSeriesUndo}
+                disabled={!seriesHistory.canUndo}
+                title="تراجع (Ctrl+Z)"
+                aria-label="تراجع"
+                className="min-h-[40px] px-2.5 inline-flex items-center gap-1 text-xs font-bold hover:bg-white/5 disabled:opacity-35 cursor-pointer"
+              >
+                <Undo2 className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">تراجع</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleSeriesRedo}
+                disabled={!seriesHistory.canRedo}
+                title="إعادة (Ctrl+Shift+Z)"
+                aria-label="إعادة"
+                className="min-h-[40px] px-2.5 inline-flex items-center gap-1 text-xs font-bold border-r border-[var(--pline)] hover:bg-white/5 disabled:opacity-35 cursor-pointer"
+              >
+                <Redo2 className="w-3.5 h-3.5" />
+                <span className="hidden md:inline">إعادة</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={Boolean(batchPrepProgress) || isJobActive}
+              onClick={() => void handlePrepareAllEpisodesMedia()}
+              title="توليد الصور الناقصة والتعليق الصوتي لكل حلقات السلسلة بضغطة واحدة"
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl border border-amber-400/45 bg-amber-500/12 hover:bg-amber-500/20 disabled:opacity-50 text-xs font-extrabold text-amber-200 cursor-pointer"
+            >
+              {batchPrepProgress ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+              )}
+              <span>تجهيز كل الحلقات</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleOpenInAdvancedStudio(activeEpisode)}
+              className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-xl bg-[#00B050] hover:bg-[#00c85b] text-white text-xs sm:text-sm font-extrabold cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>تعديل بالاستوديو الكامل</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -686,16 +1144,7 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
               className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl border border-[var(--pline)] bg-[var(--surface)] hover:border-[var(--gold)]/65 text-xs font-bold cursor-pointer"
             >
               <Palette className="w-3.5 h-3.5 text-[var(--gold)]" />
-              <span>الهوية الموحدة</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleOpenInAdvancedStudio(activeEpisode)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl border border-[var(--pline)] bg-[var(--surface)] hover:border-[#00B050]/65 text-xs font-bold cursor-pointer"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[#00c85b]" />
-              <span>الاستوديو الكامل</span>
+              <span>الهوية والموسيقى</span>
             </button>
 
             <button
@@ -704,9 +1153,9 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
                 triggerHaptic('medium');
                 setIsBatchExportOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] rounded-xl bg-[#00B050] hover:bg-[#00c85b] text-white text-xs sm:text-sm font-extrabold cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[40px] rounded-xl border border-[var(--pline)] bg-[var(--surface)] hover:border-[#00B050]/65 text-xs sm:text-sm font-extrabold cursor-pointer"
             >
-              <Film className="w-3.5 h-3.5" />
+              <Film className="w-3.5 h-3.5 text-[#00c85b]" />
               <span>تصدير السلسلة</span>
             </button>
           </div>
@@ -714,6 +1163,44 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
       </header>
 
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-5 space-y-5">
+        {/* Batch Media & Voiceover Preparation Banner */}
+        {batchPrepProgress && (
+          <section
+            aria-live="polite"
+            className="rounded-2xl border border-amber-400/50 bg-[var(--panel)] p-4 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs sm:text-sm font-extrabold text-amber-200">
+                <Loader2 className="w-4 h-4 animate-spin text-amber-400" />
+                <span>{batchPrepProgress.label}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-mono-nums font-bold text-[var(--ptxt)]">
+                  {batchPrepProgress.done}/{batchPrepProgress.total}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => batchPrepAbortRef.current?.abort()}
+                  className="px-2.5 py-1 rounded-lg border border-rose-500/45 bg-rose-500/15 text-[11px] font-bold text-rose-200 cursor-pointer"
+                >
+                  إيقاف
+                </button>
+              </div>
+            </div>
+            <div className="h-2 w-full rounded-full bg-black/40 overflow-hidden">
+              <div
+                className="h-full bg-amber-400 transition-all duration-300"
+                style={{
+                  width: `${Math.max(
+                    8,
+                    Math.round((batchPrepProgress.done / Math.max(1, batchPrepProgress.total)) * 100)
+                  )}%`,
+                }}
+              />
+            </div>
+          </section>
+        )}
+
         {/* Live Job Progress Banner */}
         {isJobActive && (
           <section
@@ -1061,6 +1548,36 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
+                            onClick={() => void handleOpenInAdvancedStudio(activeEpisode)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-[#00B050] hover:bg-[#00c85b] text-xs font-extrabold text-white cursor-pointer"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                            <span>إرسال وتعديل بالاستوديو الكامل</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={voiceBusyEpisodeId === activeEpisode.id}
+                            onClick={() => void handleGenerateEpisodeVoiceover(activeEpisode)}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl border border-[#00B050]/55 bg-[#00B050]/12 hover:bg-[#00B050]/20 text-xs font-extrabold text-[#00c85b] cursor-pointer disabled:opacity-50"
+                          >
+                            {voiceBusyEpisodeId === activeEpisode.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Volume2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {voiceBusyEpisodeId === activeEpisode.id
+                                ? voiceStatusLabel || 'جارٍ توليد الصوت...'
+                                : mappedActiveProject &&
+                                    countMissingVoiceoverSlides(mappedActiveProject.slides) === 0
+                                  ? 'الصوت جاهز ✓'
+                                  : 'توليد التعليق الصوتي'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => handleAddManualScene(activeEpisode.id)}
                             className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl border border-[#00B050]/50 bg-[#00B050]/10 hover:bg-[#00B050]/20 text-xs font-extrabold text-[#00c85b] cursor-pointer"
                           >
@@ -1193,18 +1710,71 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
                               )}
 
                               <div className="grid grid-cols-1 md:grid-cols-[120px_1fr] gap-3 items-start">
-                                {/* Visual preview box */}
-                                <div className="rounded-lg border border-[var(--pline)] bg-black/40 overflow-hidden aspect-square flex items-center justify-center">
-                                  {scene.visualAssetUrl ? (
-                                    <img
-                                      src={scene.visualAssetUrl}
-                                      alt={`معاينة المشهد ${sIdx + 1}`}
-                                      className="w-full h-full object-cover"
-                                    />
-                                  ) : (
-                                    <span className="text-[11px] text-[var(--pmuted)] p-2 text-center">
-                                      بدون صورة بعد
-                                    </span>
+                                {/* Visual preview box + quick media upload */}
+                                <div className="space-y-1.5">
+                                  <div className="rounded-lg border border-[var(--pline)] bg-black/40 overflow-hidden aspect-square flex items-center justify-center relative">
+                                    {scene.videoAssetUrl ? (
+                                      <video
+                                        src={scene.videoAssetUrl}
+                                        muted
+                                        loop
+                                        playsInline
+                                        autoPlay
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : scene.visualAssetUrl ? (
+                                      <img
+                                        src={scene.visualAssetUrl}
+                                        alt={`معاينة المشهد ${sIdx + 1}`}
+                                        className="w-full h-full object-cover"
+                                      />
+                                    ) : (
+                                      <span className="text-[11px] text-[var(--pmuted)] p-2 text-center">
+                                        بدون صورة بعد
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-1">
+                                    <label className="text-center py-1 px-1.5 rounded border border-[var(--pline)] bg-[var(--panel)] hover:border-[#00B050] text-[10px] font-bold cursor-pointer truncate">
+                                      <span>صورة</span>
+                                      <input
+                                        type="file"
+                                        accept="image/*"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                          const f = e.target.files?.[0];
+                                          if (f) void handleUploadSceneMedia(activeEpisode, scene.id, f, 'image');
+                                          e.target.value = '';
+                                        }}
+                                      />
+                                    </label>
+                                    <label className="text-center py-1 px-1.5 rounded border border-[var(--pline)] bg-[var(--panel)] hover:border-sky-400 text-[10px] font-bold cursor-pointer truncate">
+                                      <span>فيديو</span>
+                                      <input
+                                        type="file"
+                                        accept="video/mp4,video/webm,video/*"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                          const f = e.target.files?.[0];
+                                          if (f) void handleUploadSceneMedia(activeEpisode, scene.id, f, 'video');
+                                          e.target.value = '';
+                                        }}
+                                      />
+                                    </label>
+                                  </div>
+                                  {scene.videoAssetUrl && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        updateScene(activeEpisode.id, scene.id, (sc) => ({
+                                          ...sc,
+                                          videoAssetUrl: undefined,
+                                        }))
+                                      }
+                                      className="w-full py-0.5 rounded border border-rose-500/40 text-[10px] font-bold text-rose-300 cursor-pointer"
+                                    >
+                                      إزالة الفيديو
+                                    </button>
                                   )}
                                 </div>
 
@@ -1353,6 +1923,67 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
                                           </option>
                                         ))}
                                       </select>
+                                    </label>
+                                  </div>
+
+                                  {/* Per-Scene SFX + Custom Mic/Audio Voiceover */}
+                                  <div className="flex flex-wrap items-center gap-2 p-2 rounded-lg border border-[var(--pline)] bg-[var(--panel)]">
+                                    <div className="flex items-center gap-1.5 flex-1 min-w-[160px]">
+                                      <Volume2 className="w-3.5 h-3.5 text-[var(--gold)] shrink-0" />
+                                      <select
+                                        value={scene.sfxId || 'none'}
+                                        onClick={(e) => e.stopPropagation()}
+                                        onChange={(e) => {
+                                          const nextSfx = e.target.value as BuiltInSfxId;
+                                          updateScene(activeEpisode.id, scene.id, (sc) => ({
+                                            ...sc,
+                                            sfxId: nextSfx === 'none' ? undefined : nextSfx,
+                                          }));
+                                          if (nextSfx !== 'none') {
+                                            const ctx = soundEngine.getContext();
+                                            soundEngine.playBuiltInSfx(
+                                              nextSfx,
+                                              scene.sfxVolume ?? 0.55,
+                                              ctx,
+                                              ctx.destination,
+                                              ctx.currentTime
+                                            );
+                                          }
+                                        }}
+                                        className="w-full min-h-[32px] px-2 rounded border border-[var(--pline)] bg-[var(--surface)] text-[11px] font-semibold"
+                                      >
+                                        <option value="none">مؤثر صوتي للمشهد: بدون</option>
+                                        {BUILTIN_SFX_OPTIONS.filter((o) => o.id !== 'none').map((sfx) => (
+                                          <option key={sfx.id} value={sfx.id}>
+                                            {sfx.label}
+                                          </option>
+                                        ))}
+                                      </select>
+                                    </div>
+
+                                    <MicRecordButton
+                                      compact
+                                      label={scene.customVoiceoverDataUrl ? 'إعادة تسجيل' : 'تسجيل صوت'}
+                                      fileNameBase={`${activeEpisode.id}-sc-${sIdx + 1}`}
+                                      onRecorded={(clip) =>
+                                        void handleAttachSceneCustomVoiceover(activeEpisode, sIdx, clip)
+                                      }
+                                      onError={(msg) => setStatusNotice(msg)}
+                                    />
+
+                                    <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[var(--pline)] bg-[var(--surface)] hover:border-[#00B050] text-[11px] font-bold cursor-pointer">
+                                      <Upload className="w-3 h-3 text-[#00B050]" />
+                                      <span>ملف صوت</span>
+                                      <input
+                                        type="file"
+                                        accept="audio/*"
+                                        className="hidden"
+                                        onChange={(e) => {
+                                          const f = e.target.files?.[0];
+                                          if (f) void handleUploadSceneMedia(activeEpisode, scene.id, f, 'audio');
+                                          e.target.value = '';
+                                        }}
+                                      />
                                     </label>
                                   </div>
 
@@ -1534,7 +2165,7 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
                           تصدير أو نشر الحلقة {activeEpisode.index + 1} على يوتيوب
                         </p>
                         <p className="text-xs text-[var(--pmuted)]">
-                          يدعم MP4 / WebM، ملف الترجمة SRT، والرفع المباشر إلى قناتك
+                          يدعم MP4 / WebM، ملف الترجمة SRT، وصورة الغلاف PNG والرفع المباشر إلى قناتك
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
@@ -1556,6 +2187,55 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
                         >
                           <Film className="w-4 h-4" />
                           <span>تصدير هذه الحلقة</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Real PNG Thumbnail Studio Card (100% Free Canvas Render) */}
+                    <div className="p-4 rounded-xl border border-[var(--pline)] bg-[var(--surface)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                      <div className="flex items-center gap-3 min-w-0">
+                        {activeEpisode.thumbnail.previewImageUrl ? (
+                          <img
+                            src={activeEpisode.thumbnail.previewImageUrl}
+                            alt="صورة غلاف الحلقة"
+                            className="w-24 h-16 rounded-lg object-cover border border-[var(--gold)]/60 shrink-0"
+                          />
+                        ) : (
+                          <div className="w-24 h-16 rounded-lg border border-dashed border-[var(--pline)] bg-black/30 flex items-center justify-center shrink-0">
+                            <ImageIcon className="w-5 h-5 text-[var(--pmuted)]" />
+                          </div>
+                        )}
+                        <div className="min-w-0 space-y-1">
+                          <p className="text-xs sm:text-sm font-extrabold text-[var(--gold)] truncate">
+                            غلاف الحلقة الفعلي: {activeEpisode.thumbnail.visibleText || activeEpisode.title}
+                          </p>
+                          <p className="text-[11px] text-[var(--pmuted)]">
+                            توليد صورة غلاف احترافية مجانية بهوية السلسلة جاهزة للتحميل والنشر
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={thumbRenderBusy}
+                          onClick={() => void handleGenerateRealThumbnail(false)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl border border-[var(--gold)]/55 bg-[var(--gold)]/15 hover:bg-[var(--gold)]/25 text-xs font-extrabold text-[var(--gold)] cursor-pointer disabled:opacity-50"
+                        >
+                          {thumbRenderBusy ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Sparkles className="w-3.5 h-3.5" />
+                          )}
+                          <span>توليد ومعاينة الغلاف</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={thumbRenderBusy}
+                          onClick={() => void handleGenerateRealThumbnail(true)}
+                          className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[38px] rounded-xl bg-[#00B050] hover:bg-[#00c85b] text-white text-xs font-extrabold cursor-pointer disabled:opacity-50"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                          <span>تحميل PNG</span>
                         </button>
                       </div>
                     </div>
@@ -1711,6 +2391,13 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
         isOpen={isBatchExportOpen}
         series={series}
         onClose={() => setIsBatchExportOpen(false)}
+        onProjectHydrated={(_episodeId, hydratedProj) => {
+          setLinkedProjectsById((prev) => ({
+            ...prev,
+            [hydratedProj.id]: hydratedProj,
+          }));
+        }}
+        onSeriesSynced={(nextSeries) => setSeries(nextSeries)}
       />
 
       {/* Single Episode Export & YouTube Publish Modal */}
@@ -1718,6 +2405,11 @@ export const SeriesDashboardPage: React.FC<SeriesDashboardPageProps> = ({
         <ExportVideoModal
           isOpen={isSingleExportOpen}
           project={mappedActiveProject}
+          defaultAutoVoiceover={true}
+          onProjectUpdated={(updated) => {
+            setLinkedProjectsById((prev) => ({ ...prev, [updated.id]: updated }));
+            void saveProjectToStore(updated, { setAsActive: false });
+          }}
           onClose={() => setIsSingleExportOpen(false)}
           publishKit={activeEpisode.publishKit}
           tagsInput={activeEpisode.publishKit.tags.join('، ')}

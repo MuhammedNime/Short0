@@ -1,4 +1,4 @@
-import { PresetId, ProjectPublishKit, SlideTransitionStyle, TemplateSettings, VideoAspectRatio } from './quiz';
+import { BuiltInSfxId, PresetId, ProjectPublishKit, SlideTransitionStyle, TemplateSettings, VideoAspectRatio } from './quiz';
 
 export const CURRENT_SERIES_SCHEMA_VERSION = 1;
 
@@ -49,11 +49,16 @@ export interface Scene {
   onScreenText: string[];
   visualPrompt: string;
   visualAssetUrl?: string;
+  videoAssetUrl?: string;
   visualType: SceneVisualType;
   duration: number; // seconds
   transition: SlideTransitionStyle;
   animation: SceneAnimation;
   mood: SceneMood;
+  sfxId?: BuiltInSfxId;
+  sfxVolume?: number;
+  customVoiceoverDataUrl?: string;
+  customVoiceoverDuration?: number;
   factCheck?: SceneFactCheck;
   // Optional interactive quiz overlay fields when style uses questions/challenges
   quizQuestion?: string;

@@ -68,6 +68,7 @@ export interface TimelineSoundEvent {
   type:
     | 'introHook'
     | 'slideTransition'
+    | 'sceneSfx'
     | 'questionEnter'
     | 'narrativeBeat'
     | 'optionEnter'
@@ -222,6 +223,16 @@ export function collectSoundEventsInInterval(
         type: 'slideTransition',
         slideIndex: sIdx,
         maxDuration: Math.max(0.15, Math.min(0.45, nextSlideStart - base - 0.02)),
+      });
+    }
+
+    if (slide?.sceneSfxId && slide.sceneSfxId !== 'none' && prevTime < base && currTime >= base) {
+      events.push({
+        type: 'sceneSfx',
+        slideIndex: sIdx,
+        sfxId: slide.sceneSfxId,
+        sfxVolume: slide.sceneSfxVolume ?? 0.55,
+        maxDuration: Math.max(0.2, Math.min(2.2, nextSlideStart - base - 0.02)),
       });
     }
 
@@ -1326,14 +1337,7 @@ function getTemplateBgVideoElement(src?: string): HTMLVideoElement | null {
   return vid;
 }
 
-export async function seekTemplateBgVideoForExportFrame(
-  globalTime: number,
-  template: TemplateSettings
-): Promise<void> {
-  if (template.backgroundType !== 'video' || !template.customBgVideoDataUrl) return;
-  const vid = getTemplateBgVideoElement(template.customBgVideoDataUrl);
-  if (!vid) return;
-
+async function seekVideoElementToTime(vid: HTMLVideoElement, targetTimeSec: number): Promise<void> {
   if (vid.readyState < 2) {
     await new Promise<void>((resolve) => {
       let done = false;
@@ -1360,7 +1364,7 @@ export async function seekTemplateBgVideoForExportFrame(
 
   const dur = Number.isFinite(vid.duration) && vid.duration > 0.15 ? vid.duration : 0;
   if (dur <= 0) return;
-  const targetT = ((globalTime % dur) + dur) % dur;
+  const targetT = ((targetTimeSec % dur) + dur) % dur;
   if (Math.abs(vid.currentTime - targetT) <= 0.025) return;
 
   try {
@@ -1388,6 +1392,30 @@ export async function seekTemplateBgVideoForExportFrame(
       finish();
     }
   });
+}
+
+export async function seekTemplateBgVideoForExportFrame(
+  globalTime: number,
+  template: TemplateSettings,
+  slides?: QuestionSlide[],
+  timing?: TimingSettings,
+  audio?: AudioSettings
+): Promise<void> {
+  if (template.backgroundType === 'video' && template.customBgVideoDataUrl) {
+    const vid = getTemplateBgVideoElement(template.customBgVideoDataUrl);
+    if (vid) {
+      await seekVideoElementToTime(vid, globalTime);
+    }
+  }
+  if (slides && slides.length > 0 && timing && audio) {
+    const info = getSlideTimeInfo(globalTime, slides, timing, audio, template);
+    if (info?.slide?.slideBgVideoDataUrl) {
+      const slideVid = getTemplateBgVideoElement(info.slide.slideBgVideoDataUrl);
+      if (slideVid) {
+        await seekVideoElementToTime(slideVid, info.localTime);
+      }
+    }
+  }
 }
 
 function drawImageWithFit(
@@ -1806,6 +1834,34 @@ export async function preloadTemplateBackground(
       }
       if (s.slideBgDataUrl) {
         tasks.push(loadImageCached(s.slideBgDataUrl));
+      }
+      if (s.slideBgVideoDataUrl) {
+        const sVid = getTemplateBgVideoElement(s.slideBgVideoDataUrl);
+        if (sVid && sVid.readyState < 2) {
+          tasks.push(
+            new Promise<void>((resolve) => {
+              let done = false;
+              const finish = () => {
+                if (done) return;
+                done = true;
+                sVid.removeEventListener('loadeddata', finish);
+                sVid.removeEventListener('canplay', finish);
+                sVid.removeEventListener('error', finish);
+                window.clearTimeout(tId);
+                resolve();
+              };
+              const tId = window.setTimeout(finish, 2400);
+              sVid.addEventListener('loadeddata', finish);
+              sVid.addEventListener('canplay', finish);
+              sVid.addEventListener('error', finish);
+              try {
+                sVid.load();
+              } catch {
+                finish();
+              }
+            })
+          );
+        }
       }
       if (Array.isArray(s.optionImages)) {
         for (const oi of s.optionImages) {
@@ -3549,8 +3605,50 @@ function drawPerSlideBackdrop(
   globalTime: number,
   W: number,
   H: number,
-  fontStack: string
+  fontStack: string,
+  isPreview = true
 ): { hasCustomSlideBg: boolean; darkBgOverride: boolean | null } {
+  if (slide.slideBgVideoDataUrl) {
+    const vid = getTemplateBgVideoElement(slide.slideBgVideoDataUrl);
+    if (vid && vid.readyState >= 2 && vid.videoWidth > 0) {
+      const vDur = Number.isFinite(vid.duration) && vid.duration > 0.2 ? vid.duration : 10;
+      const targetT = ((localTime % vDur) + vDur) % vDur;
+      if (Math.abs(vid.currentTime - targetT) > (isPreview ? 0.22 : 0.08)) {
+        try {
+          vid.currentTime = targetT;
+        } catch {
+          // ignore buffering seek error
+        }
+      }
+      const fit: ImageFitMode = slide.slideBgFit || 'cover';
+      const dimOpacity = clamp01(slide.slideBgDimOpacity ?? 0.34);
+      ctx.save();
+      if (fit === 'contain') {
+        ctx.fillStyle = '#090d16';
+        ctx.fillRect(0, 0, W, H);
+      }
+      const motion = template.bgMotion || 'none';
+      const motionZoom =
+        motion === 'slowZoom' || motion === 'zoomAndParticles'
+          ? 1 + 0.055 * (0.5 + 0.5 * Math.sin(localTime * 0.48 - Math.PI / 2))
+          : 1;
+      if (Math.abs(motionZoom - 1) > 0.002) {
+        ctx.translate(W / 2, H / 2);
+        ctx.scale(motionZoom, motionZoom);
+        ctx.translate(-W / 2, -H / 2);
+      }
+      drawImageWithFit(ctx, vid, vid.videoWidth, vid.videoHeight, 0, 0, W, H, fit);
+      ctx.restore();
+      if (dimOpacity > 0.01) {
+        ctx.save();
+        ctx.fillStyle = `rgba(0, 0, 0, ${dimOpacity})`;
+        ctx.fillRect(0, 0, W, H);
+        ctx.restore();
+      }
+      return { hasCustomSlideBg: true, darkBgOverride: true };
+    }
+  }
+
   const explicitBgImg = getCachedImage(slide.slideBgDataUrl);
   const placementBgImg =
     !explicitBgImg && slide.imagePlacement === 'slideBackground'
@@ -8612,7 +8710,8 @@ export function renderQuizFrame(
       globalTime,
       W,
       H,
-      fontStack
+      fontStack,
+      isPreview
     );
     if (slideBgResult.darkBgOverride !== null) {
       darkBg = slideBgResult.darkBgOverride;

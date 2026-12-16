@@ -228,7 +228,7 @@ export const BatchShortsFactoryModal: React.FC<BatchShortsFactoryModalProps> = (
   const [enableFlashTeaser, setEnableFlashTeaser] = useState(true);
   const [enableScoreboard, setEnableScoreboard] = useState(true);
 
-  const [autoGenerateTts, setAutoGenerateTts] = useState(false);
+  const [autoGenerateTts, setAutoGenerateTts] = useState(true);
   const [ttsVoiceMode, setTtsVoiceMode] = useState<AiVoiceMode>('questionAndAnswer');
   const [autoGenerateThumbnails, setAutoGenerateThumbnails] = useState(true);
   const [thumbnailAspect, setThumbnailAspect] = useState<'9:16' | '16:9'>('9:16');

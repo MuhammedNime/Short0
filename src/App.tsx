@@ -81,6 +81,12 @@ import {
   getBankStats,
   seedAllStarterBanksIfNeeded,
 } from './storage/questionBankVault';
+import { syncEpisodeFromQuizProject } from './series/projectMapper';
+import {
+  listSeriesFromStore,
+  loadSeriesByIdFromStore,
+  saveSeriesToStore,
+} from './storage/seriesStore';
 import {
   DEFAULT_TEMPLATE,
   ProjectWorkspaceType,
@@ -460,6 +466,7 @@ export interface AppProps {
   initialProjectId?: string;
   initialWorkspaceType?: ProjectWorkspaceType;
   initialGameSlideType?: SlideType;
+  returnSeriesId?: string;
   returnLabel?: string;
   onBackToStudio?: () => void;
   onOpenSeriesStudio?: () => void;
@@ -469,6 +476,7 @@ export default function App({
   initialProjectId,
   initialWorkspaceType,
   initialGameSlideType,
+  returnSeriesId,
   returnLabel,
   onBackToStudio,
   onOpenSeriesStudio,
@@ -793,6 +801,36 @@ export default function App({
     }
   }, [studioUiMode]);
 
+  const syncLinkedSeriesEpisode = useCallback(
+    async (savedProj: QuizProject) => {
+      if (!returnSeriesId && !savedProj.id.startsWith('series-ep-')) return;
+      try {
+        const targetSeries = returnSeriesId
+          ? await loadSeriesByIdFromStore(returnSeriesId)
+          : (await listSeriesFromStore()).find((s) =>
+              s.episodes.some(
+                (ep) => ep.projectRef === savedProj.id || `series-ep-${ep.id}` === savedProj.id
+              )
+            ) || null;
+        if (!targetSeries) return;
+        const epIdx = targetSeries.episodes.findIndex(
+          (ep) => ep.projectRef === savedProj.id || `series-ep-${ep.id}` === savedProj.id
+        );
+        if (epIdx === -1) return;
+        const syncedEp = syncEpisodeFromQuizProject(targetSeries.episodes[epIdx], savedProj);
+        const nextSeries = {
+          ...targetSeries,
+          episodes: targetSeries.episodes.map((ep, idx) => (idx === epIdx ? syncedEp : ep)),
+          updatedAt: Date.now(),
+        };
+        await saveSeriesToStore(nextSeries);
+      } catch {
+        // ignore background series sync errors
+      }
+    },
+    [returnSeriesId]
+  );
+
   const flushSaveCurrentProject = useCallback(async () => {
     if (autosaveTimerRef.current !== null) {
       window.clearTimeout(autosaveTimerRef.current);
@@ -803,8 +841,9 @@ export default function App({
       await saveProjectToStore(current, {
         preserveUpdatedAt: (current.updatedAt || 0) === 0 && !hasLocalMutationRef.current,
       });
+      await syncLinkedSeriesEpisode(current);
     }
-  }, [isLoaded]);
+  }, [isLoaded, syncLinkedSeriesEpisode]);
 
   const activeWorkspaceType = inferProjectWorkspaceType(project);
   const activeWorkspaceMeta =
@@ -1010,6 +1049,9 @@ export default function App({
     autosaveTimerRef.current = window.setTimeout(() => {
       autosaveTimerRef.current = null;
       void saveProjectToStore(project, { preserveUpdatedAt: preserveZero }).then(() => {
+        if (hasLocalMutationRef.current) {
+          void syncLinkedSeriesEpisode(project);
+        }
         void refreshProjectsList();
         const shouldPushCloud =
           cloudUser &&
@@ -1029,7 +1071,7 @@ export default function App({
         autosaveTimerRef.current = null;
       }
     };
-  }, [project, isLoaded, cloudUser, refreshProjectsList]);
+  }, [project, isLoaded, cloudUser, refreshProjectsList, syncLinkedSeriesEpisode]);
 
   useAudioDurationSync(isLoaded, project, setProject);
 

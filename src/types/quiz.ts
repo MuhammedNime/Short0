@@ -746,9 +746,13 @@ export interface QuestionSlide {
   imageOffsetY?: number; // -200..200
   slideBgDataUrl?: string;
   slideBgName?: string;
+  slideBgVideoDataUrl?: string;
+  slideBgVideoName?: string;
   slideBgDimOpacity?: number; // 0..0.85
   slideBgBlur?: number; // 0..24
   slideBgFit?: ImageFitMode;
+  sceneSfxId?: BuiltInSfxId;
+  sceneSfxVolume?: number; // 0..1
   options: [string, string, string, string];
   optionImages?: [
     SlideOptionImage | undefined,

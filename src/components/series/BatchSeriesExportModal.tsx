@@ -1,14 +1,31 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Download, FileText, Film, Loader2, X, AlertCircle } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Download,
+  FileText,
+  Film,
+  FolderOpen,
+  Loader2,
+  Volume2,
+  X,
+} from 'lucide-react';
 import {
   ExportFormatPreference,
   ExportResolutionPreference,
   exportQuizVideo,
 } from '../../canvas/videoExporter';
-import { Episode, Series } from '../../types/series';
+import {
+  countMissingVoiceoverSlides,
+  hydrateQuizProjectVoiceover,
+  syncSeriesReadyEpisodesToStudioProjects,
+} from '../../series/episodeAudioHydrator';
 import { mapEpisodeToQuizProject } from '../../series/projectMapper';
-import { saveOrDownloadBlob } from '../../utils/nativeDownload';
+import { loadProjectByIdReadOnly, saveProjectToStore } from '../../storage/projectStore';
+import { QuizProject } from '../../types/quiz';
+import { Episode, Series } from '../../types/series';
 import { triggerHaptic } from '../../utils/haptics';
+import { saveOrDownloadBlob } from '../../utils/nativeDownload';
 import { buildSeriesPublishBundleText, formatDurationSeconds } from './seriesHelpers';
 
 interface BatchSeriesExportModalProps {
@@ -16,6 +33,8 @@ interface BatchSeriesExportModalProps {
   series: Series;
   onClose: () => void;
   onEpisodeExporting?: (episodeId: string, exporting: boolean) => void;
+  onProjectHydrated?: (episodeId: string, project: QuizProject) => void;
+  onSeriesSynced?: (nextSeries: Series) => void;
 }
 
 interface EpisodeExportProgressState {
@@ -30,6 +49,8 @@ export const BatchSeriesExportModal: React.FC<BatchSeriesExportModalProps> = ({
   series,
   onClose,
   onEpisodeExporting,
+  onProjectHydrated,
+  onSeriesSynced,
 }) => {
   const readyEpisodes = series.episodes.filter(
     (ep) => ep.scenes.length > 0 && ep.status !== 'failed' && ep.status !== 'queued'
@@ -38,7 +59,10 @@ export const BatchSeriesExportModal: React.FC<BatchSeriesExportModalProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>(() => readyEpisodes.map((e) => e.id));
   const [formatPref, setFormatPref] = useState<ExportFormatPreference>('auto');
   const [resPref, setResPref] = useState<ExportResolutionPreference>('auto');
+  const [autoGenerateVoiceover, setAutoGenerateVoiceover] = useState<boolean>(true);
   const [isRunning, setIsRunning] = useState(false);
+  const [isSavingProjects, setIsSavingProjects] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [itemStates, setItemStates] = useState<Record<string, EpisodeExportProgressState>>({});
   const abortRef = useRef<AbortController | null>(null);
 
@@ -49,6 +73,7 @@ export const BatchSeriesExportModal: React.FC<BatchSeriesExportModalProps> = ({
         .map((e) => e.id);
       setSelectedIds(eligible);
       setItemStates({});
+      setSaveNotice(null);
     }
     return () => {
       abortRef.current?.abort();
@@ -72,12 +97,31 @@ export const BatchSeriesExportModal: React.FC<BatchSeriesExportModalProps> = ({
     await saveOrDownloadBlob(blob, `${series.id}-publish-kits.txt`);
   };
 
+  const handleSaveAllToStudio = async () => {
+    if (isRunning || isSavingProjects) return;
+    setIsSavingProjects(true);
+    setSaveNotice(null);
+    triggerHaptic('light');
+    try {
+      const res = await syncSeriesReadyEpisodesToStudioProjects(series);
+      onSeriesSynced?.(res.series);
+      setSaveNotice(
+        'تم حفظ جميع حلقات السلسلة في مشاريع الاستوديو لتتمكن من فتحها وتعديلها بحرية في أي وقت ✓'
+      );
+    } catch {
+      setSaveNotice('تعذر حفظ المشاريع حالياً.');
+    } finally {
+      setIsSavingProjects(false);
+    }
+  };
+
   const handleStartBatchExport = async () => {
     const queue: Episode[] = readyEpisodes.filter((ep) => selectedIds.includes(ep.id));
     if (queue.length === 0 || isRunning) return;
 
     triggerHaptic('medium');
     setIsRunning(true);
+    setSaveNotice(null);
     const controller = new AbortController();
     abortRef.current = controller;
 
@@ -86,6 +130,9 @@ export const BatchSeriesExportModal: React.FC<BatchSeriesExportModalProps> = ({
       initialMap[ep.id] = { status: 'pending', progressPct: 0, message: 'في الانتظار' };
     }
     setItemStates(initialMap);
+
+    const languageName =
+      series.language === 'en' ? 'English' : 'Modern Standard Arabic';
 
     for (const ep of queue) {
       if (controller.signal.aborted) {
@@ -99,23 +146,65 @@ export const BatchSeriesExportModal: React.FC<BatchSeriesExportModalProps> = ({
       onEpisodeExporting?.(ep.id, true);
       setItemStates((prev) => ({
         ...prev,
-        [ep.id]: { status: 'running', progressPct: 5, message: 'جارٍ التحضير...' },
+        [ep.id]: { status: 'running', progressPct: 5, message: 'جارٍ تجهيز المشروع والصوت...' },
       }));
 
       try {
-        const mappedProject = mapEpisodeToQuizProject(ep, series);
+        const candidateId = ep.projectRef || `series-ep-${ep.id}`;
+        const existingProj = await loadProjectByIdReadOnly(candidateId);
+        let mappedProject = mapEpisodeToQuizProject(ep, series, existingProj || undefined);
+        await saveProjectToStore(mappedProject, { setAsActive: false });
+
+        let voiceWarning: string | undefined;
+        if (
+          autoGenerateVoiceover &&
+          countMissingVoiceoverSlides(mappedProject.slides) > 0
+        ) {
+          const voiceRes = await hydrateQuizProjectVoiceover(mappedProject, {
+            voiceName: mappedProject.preferredAiVoice || series.brandPreset.narrator.voice,
+            languageName,
+            persist: true,
+            signal: controller.signal,
+            onProgress: (done, total, label) => {
+              const pct = 5 + Math.round((done / Math.max(1, total)) * 20);
+              setItemStates((prev) => ({
+                ...prev,
+                [ep.id]: {
+                  status: 'running',
+                  progressPct: Math.min(25, pct),
+                  message: label,
+                },
+              }));
+            },
+          });
+          mappedProject = voiceRes.project;
+          voiceWarning = voiceRes.warning;
+        }
+
+        onProjectHydrated?.(ep.id, mappedProject);
+
+        if (controller.signal.aborted) {
+          setItemStates((prev) => ({
+            ...prev,
+            [ep.id]: { status: 'cancelled', progressPct: 0, message: 'تم الإيقاف' },
+          }));
+          continue;
+        }
+
+        const renderBase = autoGenerateVoiceover ? 25 : 5;
         const result = await exportQuizVideo(
           mappedProject.slides,
           mappedProject.template,
           mappedProject.timing,
           mappedProject.audio,
           (prog) => {
+            const pct = renderBase + Math.round(prog.progress * (99 - renderBase));
             setItemStates((prev) => ({
               ...prev,
               [ep.id]: {
                 status: 'running',
-                progressPct: Math.min(99, Math.max(5, Math.round(prog.progress * 100))),
-                message: prog.statusText || 'جارٍ تصيير الفيديو...',
+                progressPct: Math.min(99, Math.max(renderBase, pct)),
+                message: prog.statusText || 'جارٍ تصيير الفيديو والصوت...',
               },
             }));
           },
@@ -133,14 +222,16 @@ export const BatchSeriesExportModal: React.FC<BatchSeriesExportModalProps> = ({
           .replace(/\s+/g, '-')
           .slice(0, 36);
         const fileName = `${series.id}-ep${ep.index + 1}-${safeSlug || 'video'}.${result.extension}`;
-        await saveOrDownloadBlob(result.blob, fileName);
+        await saveOrDownloadBlob(result.blob, fileName, result.mimeType);
 
         setItemStates((prev) => ({
           ...prev,
           [ep.id]: {
             status: 'done',
             progressPct: 100,
-            message: 'تم التنزيل بنجاح',
+            message: voiceWarning
+              ? `تم التنزيل (ملاحظة صوتية: ${voiceWarning})`
+              : 'تم التنزيل بالصوت والموسيقى بنجاح ✓',
             fileName,
           },
         }));
@@ -183,7 +274,7 @@ export const BatchSeriesExportModal: React.FC<BatchSeriesExportModalProps> = ({
                 التصدير الجماعي للسلسلة
               </h2>
               <p className="text-xs text-[var(--pmuted)]">
-                صدّر عدة حلقات متتالية بنفس الهوية وحمّل حزمة النشر كاملة
+                يُجهَّز التعليق الصوتي والموسيقى تلقائياً قبل التصدير، أو احفظها بالاستوديو للتعديل الحر أولاً
               </p>
             </div>
           </div>
@@ -198,7 +289,7 @@ export const BatchSeriesExportModal: React.FC<BatchSeriesExportModalProps> = ({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {/* Format & Resolution */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <label className="block space-y-1.5">
@@ -229,6 +320,34 @@ export const BatchSeriesExportModal: React.FC<BatchSeriesExportModalProps> = ({
               </select>
             </label>
           </div>
+
+          {/* Automatic Narration Voiceover Toggle */}
+          <label className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-[#00B050]/45 bg-[#00B050]/10 cursor-pointer">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Volume2 className="w-4 h-4 text-[#00c85b] shrink-0" />
+              <div className="min-w-0">
+                <p className="text-xs font-extrabold text-[var(--ptxt)]">
+                  توليد التعليق الصوتي والموسيقى تلقائياً لكل حلقة قبل التصدير
+                </p>
+                <p className="text-[11px] text-[var(--pmuted)]">
+                  المعلق: {series.brandPreset.narrator.voice} · يحفظ الصوت على المشروع لإعادة استخدامه عند التعديل
+                </p>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              disabled={isRunning}
+              checked={autoGenerateVoiceover}
+              onChange={(e) => setAutoGenerateVoiceover(e.target.checked)}
+              className="w-4 h-4 accent-[#00B050] shrink-0"
+            />
+          </label>
+
+          {saveNotice && (
+            <div className="p-3 rounded-xl border border-[#00B050]/50 bg-[#00B050]/10 text-xs font-bold text-[#00c85b]">
+              {saveNotice}
+            </div>
+          )}
 
           {/* Episodes Checklist */}
           <div className="space-y-2.5">
@@ -324,6 +443,9 @@ export const BatchSeriesExportModal: React.FC<BatchSeriesExportModalProps> = ({
                           <p className="text-[11px] text-[var(--pmuted)]">{st.message}</p>
                         </div>
                       )}
+                      {st && st.status === 'done' && (
+                        <p className="mt-1.5 text-[11px] text-[#00c85b]">{st.message}</p>
+                      )}
                       {st && st.status === 'error' && (
                         <p className="mt-1.5 text-[11px] text-rose-300">{st.message}</p>
                       )}
@@ -337,14 +459,30 @@ export const BatchSeriesExportModal: React.FC<BatchSeriesExportModalProps> = ({
 
         {/* Footer */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 px-5 py-3.5 border-t border-[var(--pline)] bg-[var(--surface)]">
-          <button
-            type="button"
-            onClick={() => void handleDownloadPublishBundle()}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 min-h-[42px] rounded-xl border border-[var(--pline)] hover:border-[var(--gold)]/60 text-xs font-bold cursor-pointer"
-          >
-            <FileText className="w-3.5 h-3.5 text-[var(--gold)]" />
-            <span>تنزيل حزمة النشر والنصوص</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isRunning || isSavingProjects}
+              onClick={() => void handleSaveAllToStudio()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[42px] rounded-xl border border-[var(--pline)] hover:border-[#00B050] text-xs font-bold cursor-pointer disabled:opacity-50"
+            >
+              {isSavingProjects ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#00c85b]" />
+              ) : (
+                <FolderOpen className="w-3.5 h-3.5 text-[#00c85b]" />
+              )}
+              <span>حفظ في مشاريع الاستوديو للتعديل</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleDownloadPublishBundle()}
+              className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[42px] rounded-xl border border-[var(--pline)] hover:border-[var(--gold)]/60 text-xs font-bold cursor-pointer"
+            >
+              <FileText className="w-3.5 h-3.5 text-[var(--gold)]" />
+              <span>نصوص النشر</span>
+            </button>
+          </div>
 
           <div className="flex items-center gap-2">
             {isRunning ? (
@@ -363,7 +501,7 @@ export const BatchSeriesExportModal: React.FC<BatchSeriesExportModalProps> = ({
                 className="inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-[#00B050] hover:bg-[#00c85b] disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold cursor-pointer"
               >
                 <Download className="w-4 h-4" />
-                <span>بدء تصدير ({selectedIds.length}) حلقات</span>
+                <span>بدء تصدير ({selectedIds.length}) بالصوت</span>
               </button>
             )}
           </div>

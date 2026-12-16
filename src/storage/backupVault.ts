@@ -1,4 +1,7 @@
 import { QuizProject, createUniqueId } from '../types/quiz';
+import { Series } from '../types/series';
+import { migrateSeriesSchema } from '../series/migrations';
+import { listSeriesFromStore, saveSeriesToStore } from './seriesStore';
 import {
   CustomTemplatePreset,
   getDefaultCustomStyleId,
@@ -23,11 +26,13 @@ export interface FullStudioBackup {
   projects: QuizProject[];
   customPresets: CustomTemplatePreset[];
   defaultStyleId: string | null;
+  series?: Series[];
 }
 
 export interface RestoreBackupResult {
   restoredProjectsCount: number;
   restoredPresetsCount: number;
+  restoredSeriesCount: number;
   activeProject: QuizProject;
 }
 
@@ -54,6 +59,7 @@ export async function buildFullStudioBackup(
 
   const customPresets = await loadCustomPresetsAsync();
   const defaultStyleId = getDefaultCustomStyleId();
+  const series = await listSeriesFromStore().catch(() => [] as Series[]);
 
   return {
     format: FULL_BACKUP_FORMAT,
@@ -62,6 +68,7 @@ export async function buildFullStudioBackup(
     projects: Array.from(projectsMap.values()),
     customPresets,
     defaultStyleId,
+    series,
   };
 }
 
@@ -96,6 +103,7 @@ export async function restoreFullStudioBackup(
     return {
       restoredProjectsCount: 1,
       restoredPresetsCount: 0,
+      restoredSeriesCount: 0,
       activeProject: single,
     };
   }
@@ -112,8 +120,13 @@ export async function restoreFullStudioBackup(
     normalizedProjects.push(normalizeLoadedProject(candidate));
   }
 
-  if (normalizedProjects.length === 0 && !Array.isArray(parsed.customPresets)) {
-    throw new Error('الملف لا يحتوي على مشاريع أو ستايلات صالحة للاستعادة.');
+  const incomingSeries = Array.isArray(parsed.series) ? parsed.series : [];
+  if (
+    normalizedProjects.length === 0 &&
+    !Array.isArray(parsed.customPresets) &&
+    incomingSeries.length === 0
+  ) {
+    throw new Error('الملف لا يحتوي على مشاريع أو ستايلات أو سلاسل صالحة للاستعادة.');
   }
 
   const incomingPresets = Array.isArray(parsed.customPresets) ? parsed.customPresets : [];
@@ -137,9 +150,22 @@ export async function restoreFullStudioBackup(
     await saveProjectToStore(activeProj, { setAsActive: true });
   }
 
+  let restoredSeriesCount = 0;
+  for (const rawSeries of incomingSeries) {
+    if (!rawSeries || typeof rawSeries !== 'object') continue;
+    try {
+      const migrated = migrateSeriesSchema(rawSeries as Partial<Series>);
+      await saveSeriesToStore(migrated);
+      restoredSeriesCount += 1;
+    } catch {
+      // skip malformed series entry
+    }
+  }
+
   return {
     restoredProjectsCount: normalizedProjects.length,
     restoredPresetsCount: mergedPresets.length,
+    restoredSeriesCount,
     activeProject: activeProj ?? normalizeLoadedProject(null),
   };
 }

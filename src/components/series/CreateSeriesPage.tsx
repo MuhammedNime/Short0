@@ -895,17 +895,22 @@ export const CreateSeriesPage: React.FC<CreateSeriesPageProps> = ({ onNavigate }
             )}
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2 border-t border-[var(--pline)]">
-              <p className="text-xs text-[var(--pmuted)] font-mono-nums">
-                {isOpenEnded
-                  ? `سلسلة مفتوحة (الدفعة الأولى ${effectiveInitialBatch} حلقات)`
-                  : episodeCount > 10
-                    ? `${episodeCount} حلقة (نبدأ بالدفعة الأولى ${effectiveInitialBatch} حلقات)`
-                    : `${episodeCount} حلقات`}
-                {' · '}
-                {scenesPerEpisode > 0 ? `${scenesPerEpisode} مشاهد/حلقة` : 'مشاهد تلقائية'}
-                {' · '}
-                ~{formatDurationSeconds(targetDurationSec)} · {format}
-              </p>
+              <div className="space-y-0.5">
+                <p className="text-xs text-[var(--pmuted)] font-mono-nums">
+                  {isOpenEnded
+                    ? `سلسلة مفتوحة (الدفعة الأولى ${effectiveInitialBatch} حلقات)`
+                    : episodeCount > 10
+                      ? `${episodeCount} حلقة (نبدأ بالدفعة الأولى ${effectiveInitialBatch} حلقات)`
+                      : `${episodeCount} حلقات`}
+                  {' · '}
+                  {scenesPerEpisode > 0 ? `${scenesPerEpisode} مشاهد/حلقة` : 'مشاهد تلقائية'}
+                  {' · '}
+                  ~{formatDurationSeconds(targetDurationSec)} · {format}
+                </p>
+                <p className="text-[11px] text-[#00c85b]/90 font-semibold">
+                  تُحفظ الحلقات تلقائياً في مشاريع الاستوديو لتعديلها بحرية وإضافة الصوت قبل التصدير
+                </p>
+              </div>
 
               <button
                 type="submit"

@@ -34,6 +34,11 @@ import {
   saveProjectToStore,
 } from '../storage/projectStore';
 import {
+  deleteSeriesFromStore,
+  listSeriesFromStore,
+  saveSeriesToStore,
+} from '../storage/seriesStore';
+import {
   ProjectWorkspaceType,
   SlideType,
   VIRAL_GAME_OPTIONS,
@@ -41,6 +46,7 @@ import {
   createUniqueId,
   createWorkspaceProject,
 } from '../types/quiz';
+import { Series } from '../types/series';
 import { triggerHaptic } from '../utils/haptics';
 
 interface StudioHomeHubProps {
@@ -88,22 +94,27 @@ function formatShortDate(ts?: number): string {
 
 export const StudioHomeHub: React.FC<StudioHomeHubProps> = ({ onNavigate }) => {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [savedSeries, setSavedSeries] = useState<Series[]>([]);
   const [activeProject, setActiveProject] = useState<ProjectSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [creatingKey, setCreatingKey] = useState<string | null>(null);
   const [workspaceFilter, setWorkspaceFilter] = useState<ProjectWorkspaceType | 'all'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [seriesSearchQuery, setSeriesSearchQuery] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [confirmDeleteSeriesId, setConfirmDeleteSeriesId] = useState<string | null>(null);
   const [isMobileToolsOpen, setIsMobileToolsOpen] = useState(false);
 
   const loadHub = useCallback(async () => {
     setLoading(true);
     try {
-      const [list, current] = await Promise.all([
+      const [list, current, seriesList] = await Promise.all([
         listProjectsFromStore(),
         loadProjectFromStore().catch(() => null),
+        listSeriesFromStore().catch(() => [] as Series[]),
       ]);
       setProjects(list);
+      setSavedSeries(seriesList);
       if (current) {
         setActiveProject(
           list.find((p) => p.id === current.id) ?? {
@@ -219,6 +230,51 @@ export const StudioHomeHub: React.FC<StudioHomeHubProps> = ({ onNavigate }) => {
     }
   };
 
+  const filteredSeries = useMemo(() => {
+    const q = seriesSearchQuery.trim().toLowerCase();
+    if (!q) return savedSeries;
+    return savedSeries.filter(
+      (s) =>
+        s.name.toLowerCase().includes(q) ||
+        (s.topic || '').toLowerCase().includes(q)
+    );
+  }, [savedSeries, seriesSearchQuery]);
+
+  const handleDuplicateSeries = async (source: Series) => {
+    triggerHaptic('light');
+    const newId = createUniqueId('series');
+    const cloned: Series = {
+      ...source,
+      id: newId,
+      name: `${source.name} (نسخة)`,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      episodes: source.episodes.map((ep) => ({
+        ...ep,
+        id: createUniqueId('ep'),
+        seriesId: newId,
+        projectRef: undefined,
+        scenes: ep.scenes.map((sc) => ({
+          ...sc,
+          id: createUniqueId('sc'),
+        })),
+      })),
+    };
+    const next = await saveSeriesToStore(cloned);
+    setSavedSeries(next);
+  };
+
+  const handleDeleteSeries = async (id: string) => {
+    if (confirmDeleteSeriesId !== id) {
+      setConfirmDeleteSeriesId(id);
+      return;
+    }
+    triggerHaptic('medium');
+    setConfirmDeleteSeriesId(null);
+    const next = await deleteSeriesFromStore(id);
+    setSavedSeries(next);
+  };
+
   const quizWorkspaces = WORKSPACE_TYPES.filter(
     (w) => w.id !== 'viralTrends' && w.group === 'quiz'
   );
@@ -261,10 +317,11 @@ export const StudioHomeHub: React.FC<StudioHomeHubProps> = ({ onNavigate }) => {
             <button
               type="button"
               onClick={() => onNavigate('/create')}
-              className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-[var(--pline)] bg-[var(--surface)] hover:border-[var(--gold)] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-lg border border-[var(--pline)] bg-[var(--surface)] hover:border-[var(--gold)] text-xs font-bold transition-colors cursor-pointer whitespace-nowrap"
             >
               <Film className="w-3.5 h-3.5 text-[var(--gold)]" />
-              <span>استوديو السلاسل</span>
+              <span className="hidden sm:inline">استوديو السلاسل</span>
+              <span className="sm:hidden">السلاسل</span>
             </button>
 
             {activeProject && (
@@ -286,6 +343,100 @@ export const StudioHomeHub: React.FC<StudioHomeHubProps> = ({ onNavigate }) => {
       </header>
 
       <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 space-y-8 flex-1">
+        {savedSeries.length > 0 && (
+          <section className="space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Film className="w-4 h-4 text-[var(--gold)]" />
+                <h2 className="text-base font-extrabold">
+                  السلاسل المحفوظة ({savedSeries.length})
+                </h2>
+              </div>
+              <div className="flex items-center gap-2">
+                {savedSeries.length > 3 && (
+                  <div className="relative flex-1 sm:w-52">
+                    <Search className="w-3.5 h-3.5 text-[var(--pmuted)] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={seriesSearchQuery}
+                      onChange={(e) => setSeriesSearchQuery(e.target.value)}
+                      placeholder="بحث في السلاسل..."
+                      className="w-full pr-8 pl-2.5 py-1.5 rounded-lg bg-[var(--surface)] border border-[var(--pline)] text-xs focus:outline-none focus:border-[var(--gold)]"
+                    />
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/create')}
+                  className="text-xs font-bold text-[var(--gold)] hover:underline cursor-pointer whitespace-nowrap"
+                >
+                  + سلسلة جديدة
+                </button>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {filteredSeries.map((s) => {
+                const confirmingDel = confirmDeleteSeriesId === s.id;
+                return (
+                  <div
+                    key={s.id}
+                    className="rounded-xl border border-[var(--pline)] hover:border-[var(--gold)]/70 bg-[var(--panel)] p-3.5 flex flex-col justify-between gap-2.5 transition-colors"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(`/series/${encodeURIComponent(s.id)}`)}
+                      className="text-right flex flex-col gap-1.5 cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs sm:text-sm font-extrabold text-[var(--ptxt)] truncate">
+                          {s.name}
+                        </span>
+                        <span className="text-[10px] font-mono-nums px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--pline)] text-[var(--gold)] shrink-0">
+                          {s.format}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-mono-nums text-[var(--pmuted)]">
+                        {s.episodes.length} حلقات · {formatShortDate(s.updatedAt)}
+                      </p>
+                    </button>
+                    <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-[var(--pline)]">
+                      <button
+                        type="button"
+                        onClick={() => onNavigate(`/series/${encodeURIComponent(s.id)}`)}
+                        className="flex-1 inline-flex items-center justify-center gap-1 py-1.5 px-2.5 rounded-lg bg-[var(--gold)]/15 border border-[var(--gold)]/45 hover:bg-[var(--gold)]/25 text-[var(--gold)] text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                      >
+                        <span>إدارة الحلقات</span>
+                        <ArrowLeft className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDuplicateSeries(s)}
+                        title="استنساخ السلسلة"
+                        aria-label={`استنساخ ${s.name}`}
+                        className="p-1.5 rounded-lg bg-[var(--surface)] border border-[var(--pline)] hover:border-[#00B050] text-[var(--ptxt)] cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteSeries(s.id)}
+                        title={confirmingDel ? 'اضغط مجدداً لتأكيد الحذف' : 'حذف السلسلة'}
+                        className={`p-1.5 rounded-lg border cursor-pointer text-[11px] font-bold ${
+                          confirmingDel
+                            ? 'bg-rose-600 border-rose-500 text-white px-2'
+                            : 'bg-[var(--surface)] border-[var(--pline)] hover:border-rose-500 text-rose-400'
+                        }`}
+                      >
+                        {confirmingDel ? 'تأكيد' : <Trash2 className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
         {/* Section 1: Isolated Projects Library */}
         <section className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

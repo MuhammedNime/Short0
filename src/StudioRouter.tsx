@@ -196,6 +196,7 @@ export const StudioRouter: React.FC = () => {
         initialProjectId={route.projectId}
         initialWorkspaceType={route.workspaceType}
         initialGameSlideType={route.gameSlideType}
+        returnSeriesId={route.returnSeriesId}
         returnLabel={route.returnSeriesId ? 'العودة للسلسلة' : 'البوابة'}
         onBackToStudio={
           route.returnSeriesId

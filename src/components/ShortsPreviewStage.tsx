@@ -1265,17 +1265,21 @@ export const ShortsPreviewStage: React.FC<ShortsPreviewStageProps> = ({
                 soundEngine.stopActiveVoice();
                 void soundEngine.playSlot(curAudio.optionEnter, undefined, undefined, undefined, false, maxDurEv);
               }
-            } else if (ev.type === 'optionAppearSfx' && ev.sfxId && ev.sfxId !== 'none') {
+            } else if (
+              (ev.type === 'optionAppearSfx' || ev.type === 'sceneSfx') &&
+              ev.sfxId &&
+              ev.sfxId !== 'none'
+            ) {
               const ctx = soundEngine.getContext();
               soundEngine.playBuiltInSfx(
                 ev.sfxId,
-                ev.sfxVolume ?? 0.45,
+                ev.sfxVolume ?? 0.48,
                 ctx,
                 ctx.destination,
                 ctx.currentTime,
                 false,
                 timingRef.current.suspenseDuration ?? 1.6,
-                maxDurEv ?? 0.85
+                maxDurEv ?? 1.6
               );
             } else if (ev.type === 'countdownTick') {
               void soundEngine.playSlot(
